@@ -344,7 +344,7 @@ Rules that can be checked mechanically MUST be enforced in CI using each stack's
 | **Observability Contract** | Verifies every emitted consumer metric uses constants from `MetricNames` with only allowed low-cardinality tags (`consumer`, `broker`, `outcome`), and verifies `ConsumerOrchestrationService` emits **exactly 1 Canonical Log Line** per delivery attempt containing required fields and excluding raw payload |
 | **Trace Propagation** | Verifies W3C `traceparent` context propagates intact from adapter edge into `MessageProcessor` |
 | **Secret Hygiene** | Pre-commit / CI secret scanning (`gitleaks` or equivalent) blocks committed credentials; `ObservabilityContractTest` asserts sensitive headers and raw payloads are excluded from canonical logs |
-| **Git & Commit Hygiene** | Commit-message lint (`commitlint` or CI regex check) enforces Conventional Commits format; branch protection enforces Gitflow (no direct pushes to `main` / `develop`) |
+| **Git & Commit Hygiene** | Language-agnostic commit-msg validator (`scripts/validate-commit-msg.sh` wired into `.githooks/commit-msg` and CI, or `commitlint` in JS repos) enforces Conventional Commits format; automated test verifies valid/invalid commit messages; branch protection enforces Gitflow (no direct pushes to `main` / `develop`) |
 | **Stack-Specific Runtime Guards** *(optional per stack)* | E.g., BlockHound when using reactive JVM runtimes; `-race` detector in Go; strict type checking in TypeScript |
 
 ### 7.3 Sample-Based Scaffolding (`scripts/scaffold-consumer.sh`)
@@ -371,9 +371,10 @@ The current repository (`template-spring-batch-consumer-reactive`, planned renam
    - Expand `HexagonalArchitectureTest` to ban RabbitMQ (`com.rabbitmq..`, `org.springframework.amqp..`) and AWS SQS (`software.amazon.awssdk..`, `io.awspring..`) from `domain`/`application`.
    - Add `BusinessLogicConventionsTest` and `ObservabilityContractTest`.
    - Keep `BlockHoundGuardTest` (stack-specific reactive guard) and `OtelContextPropagationTest` green.
-5. **Add Agent Guidelines, Secrets Hygiene & Scaffolding**:
+5. **Add Agent Guidelines, Secrets Hygiene, Commit Check & Scaffolding**:
    - Add `AGENTS.md`, `docs/agent-guides/add-business-logic.md`, `docs/agent-guides/swap-broker-adapter.md`.
    - Add `.env.example` (and ensure `.gitignore` ignores `.env` / local secret files) documenting env-var injection for broker credentials.
+   - Add `scripts/validate-commit-msg.sh` + `.githooks/commit-msg` (zero-external-dependency Conventional Commits validator, enabled via `git config core.hooksPath .githooks`) + `CommitMessageConventionTest` verifying valid/invalid commit messages in `./mvnw test`.
    - Add `scripts/scaffold-consumer.sh` + `ScaffoldConsumerScriptTest`.
    - Update `README.md` and `CLAUDE.md` to position this repo as the Spring Boot reference implementation of the `template-batch-consumer` blueprint.
 6. **Verify end-to-end**: Run full `./mvnw test` (unit, ArchUnit, BlockHound, observability contract, OTel propagation, script smoke test, Testcontainers Kafka integration) and confirm all checks pass.
