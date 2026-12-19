@@ -2,9 +2,7 @@ package com.template.batchconsumer.application.metrics;
 
 import java.util.Set;
 
-/** Shared Micrometer metric/tag names, so production code and tests reference one source. */
 public final class MetricNames {
-
     public static final String MESSAGES_PROCESSED = "consumer.messages.processed";
     public static final String PROCESSING_DURATION = "consumer.processing.duration";
     public static final String MESSAGES_RETRIED = "consumer.messages.retried";

@@ -14,7 +14,6 @@ import static org.assertj.core.api.Assertions.entry;
 
 @DisplayName("MessageEnvelope")
 class MessageEnvelopeTest {
-
     private static final String MESSAGE_ID = "msg-1";
     private static final String CONSUMER_ID = "sample-consumer";
     private static final String SOURCE = "sample-events";
@@ -25,11 +24,9 @@ class MessageEnvelopeTest {
     @Nested
     @DisplayName("when constructed with valid broker-neutral fields")
     class ValidConstruction {
-
         @Test
         @DisplayName("preserves all fields and defensively copies headers and attributes")
         void preservesAllFieldsAndDefensivelyCopiesMaps() {
-            // Arrange
             String headerKey = "traceparent";
             String headerValue = "00-abc";
             String attributeKey = "kafka.partition";
@@ -41,13 +38,11 @@ class MessageEnvelopeTest {
             Map<String, String> attributes = new HashMap<>();
             attributes.put(attributeKey, attributeValue);
 
-            // Act
             MessageEnvelope<String> envelope = new MessageEnvelope<>(
                     MESSAGE_ID, CONSUMER_ID, SOURCE, ROUTING_KEY, headers, attributes, RECEIVED_AT, PAYLOAD);
             headers.put(mutatedKey, mutatedValue);
             attributes.put(mutatedKey, mutatedValue);
 
-            // Assert
             assertThat(envelope.messageId()).isEqualTo(MESSAGE_ID);
             assertThat(envelope.consumerId()).isEqualTo(CONSUMER_ID);
             assertThat(envelope.source()).isEqualTo(SOURCE);
@@ -65,11 +60,9 @@ class MessageEnvelopeTest {
         @Test
         @DisplayName("defaults null headers and attributes to empty maps and preserves null routingKey")
         void defaultsNullMapsToEmpty() {
-            // Arrange & Act
             MessageEnvelope<String> envelope = new MessageEnvelope<>(
                     MESSAGE_ID, CONSUMER_ID, SOURCE, null, null, null, RECEIVED_AT, PAYLOAD);
 
-            // Assert
             assertThat(envelope.routingKey()).isNull();
             assertThat(envelope.headers()).isEmpty();
             assertThat(envelope.attributes()).isEmpty();
@@ -79,14 +72,11 @@ class MessageEnvelopeTest {
     @Nested
     @DisplayName("when constructed with missing required fields")
     class InvalidConstruction {
-
         @Test
         @DisplayName("rejects blank or null identifiers and null receivedAt or payload")
         void rejectsMissingRequiredFields() {
-            // Arrange
             String blankValue = "   ";
 
-            // Act & Assert
             assertThatThrownBy(() -> new MessageEnvelope<>(
                     blankValue, CONSUMER_ID, SOURCE, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
                     .isInstanceOf(IllegalArgumentException.class);

@@ -13,7 +13,6 @@ import java.util.NoSuchElementException;
 
 @Endpoint(id = "consumers")
 public class ConsumerLifecycleEndpoint {
-
     private final ConsumerLifecycleUseCase consumerLifecycleUseCase;
 
     public ConsumerLifecycleEndpoint(ConsumerLifecycleUseCase consumerLifecycleUseCase) {
@@ -25,7 +24,6 @@ public class ConsumerLifecycleEndpoint {
         return consumerLifecycleUseCase.statuses();
     }
 
-    // Unknown consumer id -> 404, not a raw 500.
     @ReadOperation
     public WebEndpointResponse<ConsumerStatus> status(@Selector String consumerId) {
         try {
@@ -35,7 +33,6 @@ public class ConsumerLifecycleEndpoint {
         }
     }
 
-    // Same 404 translation as status(String) above.
     @WriteOperation
     public WebEndpointResponse<Void> applyAction(@Selector String consumerId, @Selector Action action) {
         try {

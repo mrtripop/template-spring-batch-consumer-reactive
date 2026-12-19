@@ -16,13 +16,8 @@ import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 
 @DisplayName("Hexagonal architecture boundaries")
 class HexagonalArchitectureTest {
-
-    // Derived from Application's actual package (not a literal) so a package rename can't
-    // silently desync this test from reality.
     static final String BASE_PACKAGE = Application.class.getPackageName();
 
-    // Each layer's package suffix is defined once here and reused across architecture tests —
-    // a package rename only needs updating in one place instead of every rule that mentions it.
     static final String DOMAIN_PACKAGE = BASE_PACKAGE + ".domain";
     static final String APPLICATION_PACKAGE = BASE_PACKAGE + ".application";
     private static final String ADAPTER_IN_PACKAGE = BASE_PACKAGE + ".adapter.in";
@@ -45,8 +40,6 @@ class HexagonalArchitectureTest {
             Stream.of("io.micrometer..", "org.slf4j..", "reactor.."))
             .toArray(String[]::new);
 
-    // Layer names, each defined once and reused everywhere the layered-architecture rule
-    // both declares a layer and references it in an access rule.
     private static final String DOMAIN_LAYER = "Domain";
     private static final String APPLICATION_LAYER = "Application";
     private static final String ADAPTER_IN_LAYER = "AdapterIn";
@@ -60,7 +53,6 @@ class HexagonalArchitectureTest {
     @Test
     @DisplayName("layers only depend in the allowed direction")
     void hexagonalLayersRespectDependencyDirection() {
-        // Arrange & Act
         ArchRule rule = layeredArchitecture()
                 .consideringOnlyDependenciesInLayers()
                 .layer(DOMAIN_LAYER).definedBy(DOMAIN_PACKAGE + "..")
@@ -76,14 +68,12 @@ class HexagonalArchitectureTest {
                 .whereLayer(CONFIG_LAYER).mayNotBeAccessedByAnyLayer()
                 .allowEmptyShould(true);
 
-        // Assert
         rule.check(classes);
     }
 
     @Test
     @DisplayName("application stays framework-agnostic except observability facades")
     void applicationDependsOnlyOnDomainAndObservabilityFacades() {
-        // Arrange & Act
         ArchRule rule = noClasses()
                 .that().resideInAPackage(APPLICATION_PACKAGE + "..")
                 .should().dependOnClassesThat()
@@ -92,14 +82,12 @@ class HexagonalArchitectureTest {
                         + "cross-cutting observability facades (Micrometer/SLF4J) and Reactor")
                 .allowEmptyShould(true);
 
-        // Assert
         rule.check(classes);
     }
 
     @Test
     @DisplayName("domain stays pure from frameworks, brokers, reactive, and observability libraries")
     void domainStaysPureFromFrameworksAndBrokers() {
-        // Arrange & Act
         ArchRule rule = noClasses()
                 .that().resideInAPackage(DOMAIN_PACKAGE + "..")
                 .should().dependOnClassesThat()
@@ -107,14 +95,12 @@ class HexagonalArchitectureTest {
                 .because("domain must remain pure Java without framework, broker, reactive, or observability dependencies")
                 .allowEmptyShould(false);
 
-        // Assert
         rule.check(classes);
     }
 
     @Test
     @DisplayName("adapter.in never bypasses ports to reach adapter.out directly")
     void adapterInDoesNotDependOnAdapterOutDirectly() {
-        // Arrange & Act
         ArchRule rule = noClasses()
                 .that().resideInAPackage(ADAPTER_IN_PACKAGE + "..")
                 .should().dependOnClassesThat()
@@ -123,7 +109,6 @@ class HexagonalArchitectureTest {
                         + "application.port.out interfaces")
                 .allowEmptyShould(true);
 
-        // Assert
         rule.check(classes);
     }
 }

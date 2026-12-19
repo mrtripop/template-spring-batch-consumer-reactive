@@ -38,12 +38,10 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
-// This project has no Boot Kafka starter, so @KafkaListener processing needs enabling explicitly.
 @EnableKafka
 @EnableConfigurationProperties(SampleConsumerProperties.class)
 @Configuration
 public class KafkaConsumerConfig {
-
     public static final String HEADER_DLQ_ORIGINAL_SOURCE = "dlq.original-source";
     public static final String HEADER_DLQ_CONSUMER_ID = "dlq.consumer-id";
     public static final String HEADER_DLQ_ERROR_TYPE = "dlq.error-type";
@@ -59,7 +57,6 @@ public class KafkaConsumerConfig {
         props.put(ConsumerConfig.GROUP_ID_CONFIG, properties.id());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, properties.autoOffsetReset());
 
-        // Tolerant reader: ignore unknown producer fields on schema evolution.
         JsonMapper jsonMapper = JsonMapper.builder()
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .build();
@@ -67,8 +64,6 @@ public class KafkaConsumerConfig {
                 new JacksonJsonDeserializer<>(SamplePayload.class, jsonMapper);
         valueDeserializer.addTrustedPackages(SamplePayload.class.getPackageName());
 
-        // Wraps the Jackson deserializer so a malformed ("poison pill") record surfaces through
-        // the normal error-handler/DLT path instead of wedging the consumer on that offset.
         ErrorHandlingDeserializer<SamplePayload> errorHandlingValueDeserializer =
                 new ErrorHandlingDeserializer<>(valueDeserializer);
 
@@ -84,13 +79,10 @@ public class KafkaConsumerConfig {
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(sampleConsumerFactory);
         factory.setCommonErrorHandler(kafkaErrorHandler);
-        // Keep block timeout < container shutdown timeout < Spring lifecycle shutdown phase (25s).
         factory.getContainerProperties().setShutdownTimeout(properties.blockTimeoutMs() + SHUTDOWN_HEADROOM_MS);
         return factory;
     }
 
-    // No Boot Kafka autoconfiguration in this project, so the DLT-publishing template used by
-    // kafkaErrorHandler below is wired manually.
     @Bean
     public ProducerFactory<Object, Object> kafkaProducerFactory(
             @Value("${spring.kafka.bootstrap-servers}") String bootstrapServers) {
@@ -106,14 +98,11 @@ public class KafkaConsumerConfig {
         return new KafkaTemplate<>(kafkaProducerFactory);
     }
 
-    // Retry/DLT metrics are tagged with this bean's own consumerId — a second @KafkaListener
-    // needs its own kafkaErrorHandler-style bean, or its events get mislabeled under this one.
     @Bean
     public DefaultErrorHandler kafkaErrorHandler(
             KafkaTemplate<Object, Object> kafkaTemplate,
             MeterRegistry meterRegistry,
             SampleConsumerProperties properties) {
-
         SampleConsumerProperties.Retry retry = properties.retry();
         ExponentialBackOff backOff = new ExponentialBackOff();
         backOff.setMaxAttempts(retry.maxAttempts());
@@ -136,7 +125,6 @@ public class KafkaConsumerConfig {
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(countingRecoverer, backOff);
         errorHandler.addNotRetryableExceptions(NonRetryableProcessingException.class);
         errorHandler.setRetryListeners((record, ex, deliveryAttempt) -> {
-            // Spring Kafka reports deliveryAttempt=1 on the initial failure, even when non-retryable.
             if (deliveryAttempt > 1) {
                 meterRegistry.counter(
                         MetricNames.MESSAGES_RETRIED,
@@ -148,7 +136,6 @@ public class KafkaConsumerConfig {
     }
 
     private Headers buildDlqHeaders(ConsumerRecord<?, ?> record, Exception exception, String consumerId) {
-        // Unwrap only Spring Kafka listener/timestamp wrappers so DeserializationException keeps its type.
         Class<?> errorClass = ErrorHandlingUtils.findRootCause(exception).getClass();
         String errorType = errorClass.getSimpleName().isEmpty() ? errorClass.getName() : errorClass.getSimpleName();
 

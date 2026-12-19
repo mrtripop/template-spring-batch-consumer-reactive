@@ -8,9 +8,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import java.time.Instant;
 import java.util.Map;
 
-/** Shared sample-consumer test data — one source of truth for setup and assertions. */
 public final class SampleFixture {
-
     public static final String BROKER = "kafka";
     public static final String CONSUMER_ID = "sample-consumer";
     public static final String UNKNOWN_CONSUMER_ID = "does-not-exist";

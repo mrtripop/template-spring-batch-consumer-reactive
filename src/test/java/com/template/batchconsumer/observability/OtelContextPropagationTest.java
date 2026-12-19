@@ -28,14 +28,8 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * Proves a span created inside a reactive body, after a thread hop, nests correctly under the
- * span active at the {@code .block()} call site — the same bridge pattern as {@code
- * SampleKafkaListenerAdapter.onMessage}.
- */
 @DisplayName("OpenTelemetry context propagation across a reactive thread hop")
 class OtelContextPropagationTest {
-
     private static InMemorySpanExporter spanExporter;
     private static Tracer tracer;
     private static ContextPropagationOperator contextPropagationOperator;
@@ -61,11 +55,6 @@ class OtelContextPropagationTest {
 
     private static final String CHILD_SPAN_NAME = "downstream-call";
 
-    /**
-     * Stand-in for a real MessageProcessor that makes an instrumented downstream call —
-     * creates a child span from inside the reactive body, on whatever thread Reactor
-     * schedules that stage on (here, deliberately a different thread via boundedElastic).
-     */
     private static final class SpanCreatingProcessor implements MessageProcessor<String> {
         @Override
         public Mono<ProcessingOutcome> process(MessageEnvelope<String> envelope) {
@@ -81,7 +70,6 @@ class OtelContextPropagationTest {
     @Test
     @DisplayName("a span created inside a reactive body nests under the Kafka consumer span")
     void spanCreatedInsideReactiveBodyNestsUnderKafkaConsumerSpan() {
-        // Arrange
         spanExporter.reset();
         MessageProcessor<String> processor = new SpanCreatingProcessor();
         String consumerSpanName = SampleFixture.SOURCE + " process";
@@ -99,15 +87,12 @@ class OtelContextPropagationTest {
                 .setSpanKind(SpanKind.CONSUMER)
                 .startSpan();
 
-        // Act — mirrors SampleKafkaListenerAdapter.onMessage's bridge: built and subscribed
-        // while the consumer span is current, then blocked on.
         try (Scope scope = consumerSpan.makeCurrent()) {
             processor.process(envelope).block(Duration.ofSeconds(5));
         } finally {
             consumerSpan.end();
         }
 
-        // Assert
         List<SpanData> spans = spanExporter.getFinishedSpanItems();
         SpanData consumerSpanData = spans.stream()
                 .filter(s -> s.getName().equals(consumerSpanName))

@@ -5,9 +5,7 @@ import com.template.batchconsumer.domain.model.ProcessingOutcome;
 
 import java.util.Map;
 
-/** Formats one broker-neutral Canonical Log Line per delivery attempt with zero external JSON dependencies. */
 public final class CanonicalLogFormatter {
-
     public static final String FIELD_CANONICAL = "canonical";
     public static final String FIELD_CONSUMER_ID = "consumerId";
     public static final String FIELD_BROKER = "broker";

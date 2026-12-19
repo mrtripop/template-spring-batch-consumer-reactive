@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Explicit ASCII classes avoid glibc [a-z] collation quirks and stay bash 3.2 compatible.
 readonly FEATURE_PATTERN='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789]*(-[abcdefghijklmnopqrstuvwxyz0123456789]+)*$'
 readonly BASE_MAIN="src/main/java/com/template/batchconsumer"
 readonly BASE_TEST="src/test/java/com/template/batchconsumer"
@@ -23,7 +22,6 @@ cleanup() {
                 rm -f -- "$path" || true
             done
         fi
-        # Remove newly created directories deepest-first so pre-existing directories stay intact.
         if [[ ${#created_dirs[@]} -gt 0 ]]; then
             for (( idx=${#created_dirs[@]}-1; idx>=0; idx-- )); do
                 rmdir -- "${created_dirs[$idx]}" 2>/dev/null || true
@@ -200,7 +198,6 @@ strip_sample_consumer_properties() {
 }
 
 apply_replacements() {
-    # Replace longer literals (sample-events-dlt) before shorter prefixes (sample-events).
     sed \
         -e "s|application\.sample|application.${pkg_name}|g" \
         -e "s|consumer\.sample|consumer.${feature}|g" \
@@ -214,10 +211,7 @@ apply_replacements() {
         -e "s|sample-events|${source_name}|g" \
         -e "s|samplePayload|${camel_name}Payload|g" \
         -e "s|Sample message processor|${pascal_name} message processor|g" \
-        -e "s|Sample Kafka listener adapter|${pascal_name} Kafka listener adapter|g" \
-        -e "s|Living example implementation of {@link MessageProcessor} and source for|${pascal_name} implementation of {@link MessageProcessor}.|g" \
-        -e "/\* {@code scripts\/scaffold-consumer\.sh}\./d" \
-        -e "s|Living sample Kafka listener adapter copied by {@code scripts/scaffold-consumer\.sh}; bridges|${pascal_name} Kafka listener adapter; bridges|g"
+        -e "s|Sample Kafka listener adapter|${pascal_name} Kafka listener adapter|g"
 }
 
 feature=""
@@ -317,7 +311,6 @@ dst_rel_paths=(
     "${BASE_TEST}/fixture/${pascal_name}Fixture.java"
 )
 
-# Preflight all sources and destinations before creating directories so errors leave no partial output.
 missing_sources=()
 for rel_path in "${src_rel_paths[@]}"; do
     if [[ ! -f "${root_dir}/${rel_path}" || ! -r "${root_dir}/${rel_path}" ]]; then
@@ -377,7 +370,6 @@ if [[ ${#blocked_parents[@]} -gt 0 ]]; then
     exit 1
 fi
 
-# Stage and verify all outputs before touching root_dir so transform errors leave no partial state.
 tmpdir_base="${TMPDIR:-/tmp}"
 staging_dir="$(mktemp -d "${tmpdir_base%/}/scaffold-consumer.XXXXXX")"
 

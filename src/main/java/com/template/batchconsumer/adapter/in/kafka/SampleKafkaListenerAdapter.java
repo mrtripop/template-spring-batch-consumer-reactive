@@ -18,13 +18,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Living sample Kafka listener adapter copied by {@code scripts/scaffold-consumer.sh}; bridges
- * Spring Kafka's imperative {@code @KafkaListener} model into {@link ConsumeMessageUseCase}.
- */
 @Component
 public class SampleKafkaListenerAdapter {
-
     static final String HEADER_MESSAGE_ID = "message-id";
     static final Set<String> SENSITIVE_HEADERS = Set.of(
             "authorization", "x-api-key", "cookie", "set-cookie", "sasl.jaas.config");
@@ -50,7 +45,6 @@ public class SampleKafkaListenerAdapter {
             concurrency = "${consumer.sample.concurrency}",
             containerFactory = "sampleKafkaListenerContainerFactory")
     public void onMessage(ConsumerRecord<String, SamplePayload> record) {
-        // Single, outermost blocking bridge point (spec Decision Log #3).
         consumeMessageUseCase.consume(toEnvelope(record)).block(blockTimeout);
     }
 
@@ -79,7 +73,6 @@ public class SampleKafkaListenerAdapter {
         for (Header header : recordHeaders) {
             String key = header.key();
             byte[] value = header.value();
-            // Skip nulls because MessageEnvelope copies headers with Map.copyOf.
             if (key == null || value == null) {
                 continue;
             }

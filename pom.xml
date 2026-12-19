@@ -53,7 +53,6 @@
     </dependencyManagement>
 
     <dependencies>
-        <!-- Main -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webflux</artifactId>
@@ -71,7 +70,6 @@
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
-        <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -133,7 +131,6 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <!-- Required for BlockHound (Task 11) to instrument the JVM on modern JDKs -->
                     <argLine>
                         -XX:+AllowRedefinitionToAddDeleteMethods
                         --add-opens java.base/jdk.internal.misc=ALL-UNNAMED

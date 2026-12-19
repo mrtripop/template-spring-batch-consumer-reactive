@@ -38,7 +38,6 @@ import static org.mockito.Mockito.when;
 
 @DisplayName("Observability contract")
 class ObservabilityContractTest {
-
     private static final String SENSITIVE_PAYLOAD_VALUE = "SENSITIVE_PAYLOAD_VALUE";
     private static final String SECRET_HEADER_KEY = "Authorization";
     private static final String SECRET_HEADER_VALUE = "Bearer secret-token-value";
@@ -94,11 +93,9 @@ class ObservabilityContractTest {
     @Nested
     @DisplayName("metric tag cardinality")
     class MetricTagCardinality {
-
         @Test
         @DisplayName("emitted meters only use allowed low-cardinality tags across all outcomes")
         void emittedMetersOnlyUseAllowedTags() {
-            // Arrange
             MessageEnvelope<String> successEnvelope = envelope("m-1", ROUTING_KEY, Map.of(), Map.of(), "ok");
             MessageEnvelope<String> retryableEnvelope = envelope("m-2", ROUTING_KEY, Map.of(), Map.of(), "retry");
             MessageEnvelope<String> fatalEnvelope = envelope("m-3", ROUTING_KEY, Map.of(), Map.of(), "fatal");
@@ -108,7 +105,6 @@ class ObservabilityContractTest {
             when(messageProcessor.process(fatalEnvelope))
                     .thenReturn(Mono.error(new NonRetryableProcessingException("permanent")));
 
-            // Act
             StepVerifier.create(service.consume(successEnvelope))
                     .expectNext(ProcessingOutcome.SUCCESS)
                     .verifyComplete();
@@ -119,7 +115,6 @@ class ObservabilityContractTest {
                     .expectError(NonRetryableProcessingException.class)
                     .verify();
 
-            // Assert
             List<Meter> meters = meterRegistry.getMeters();
             assertThat(meters).isNotEmpty();
             for (Meter meter : meters) {
@@ -134,22 +129,18 @@ class ObservabilityContractTest {
     @Nested
     @DisplayName("canonical log line contract")
     class CanonicalLogLineContract {
-
         @Test
         @DisplayName("success emits one INFO canonical JSON line with required camelCase fields and attributes")
         void successEmitsInfoCanonicalLogLine() {
-            // Arrange
             String messageId = "m-success";
             Map<String, String> attributes = Map.of(ATTR_PARTITION_KEY, ATTR_PARTITION_VALUE);
             MessageEnvelope<String> envelope = envelope(messageId, ROUTING_KEY, Map.of(), attributes, "ok");
             when(messageProcessor.process(envelope)).thenReturn(Mono.just(ProcessingOutcome.SUCCESS));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectNext(ProcessingOutcome.SUCCESS)
                     .verifyComplete();
 
-            // Assert
             assertThat(logAppender.list).hasSize(1);
             ILoggingEvent event = logAppender.list.get(0);
             assertThat(event.getLevel()).isEqualTo(Level.INFO);
@@ -172,19 +163,16 @@ class ObservabilityContractTest {
         @Test
         @DisplayName("retryable failure emits one WARN canonical JSON line with error details")
         void retryableFailureEmitsWarnCanonicalLogLine() {
-            // Arrange
             String messageId = "m-retryable";
             String errorMessage = "downstream unavailable";
             RetryableProcessingException failure = new RetryableProcessingException(errorMessage);
             MessageEnvelope<String> envelope = envelope(messageId, null, Map.of(), Map.of(), "ok");
             when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectErrorMatches(error -> error == failure)
                     .verify();
 
-            // Assert
             assertThat(logAppender.list).hasSize(1);
             ILoggingEvent event = logAppender.list.get(0);
             assertThat(event.getLevel()).isEqualTo(Level.WARN);
@@ -203,19 +191,16 @@ class ObservabilityContractTest {
         @Test
         @DisplayName("non-retryable failure emits one ERROR canonical JSON line with error details")
         void nonRetryableFailureEmitsErrorCanonicalLogLine() {
-            // Arrange
             String messageId = "m-fatal";
             String errorMessage = "schema violation";
             NonRetryableProcessingException failure = new NonRetryableProcessingException(errorMessage);
             MessageEnvelope<String> envelope = envelope(messageId, ROUTING_KEY, Map.of(), Map.of(), "ok");
             when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectErrorMatches(error -> error == failure)
                     .verify();
 
-            // Assert
             assertThat(logAppender.list).hasSize(1);
             ILoggingEvent event = logAppender.list.get(0);
             assertThat(event.getLevel()).isEqualTo(Level.ERROR);
@@ -232,17 +217,14 @@ class ObservabilityContractTest {
         @Test
         @DisplayName("failure with null error message emits an empty errorMessage string")
         void nullErrorMessageRendersAsEmptyString() {
-            // Arrange
             NonRetryableProcessingException failure = new NonRetryableProcessingException(null);
             MessageEnvelope<String> envelope = envelope("m-null-msg", ROUTING_KEY, Map.of(), Map.of(), "ok");
             when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectErrorMatches(error -> error == failure)
                     .verify();
 
-            // Assert
             assertThat(logAppender.list).hasSize(1);
             JsonNode json = JSON_MAPPER.readTree(logAppender.list.get(0).getFormattedMessage());
             assertThat(json.get(CanonicalLogFormatter.FIELD_ERROR_MESSAGE).asString()).isEmpty();
@@ -251,17 +233,14 @@ class ObservabilityContractTest {
         @Test
         @DisplayName("canonical log line never includes raw payload or headers")
         void canonicalLogLineExcludesPayloadAndHeaders() {
-            // Arrange
             Map<String, String> headers = Map.of(SECRET_HEADER_KEY, SECRET_HEADER_VALUE);
             MessageEnvelope<String> envelope = envelope("m-secret", ROUTING_KEY, headers, Map.of(), SENSITIVE_PAYLOAD_VALUE);
             when(messageProcessor.process(envelope)).thenReturn(Mono.just(ProcessingOutcome.SUCCESS));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectNext(ProcessingOutcome.SUCCESS)
                     .verifyComplete();
 
-            // Assert
             assertThat(logAppender.list).hasSize(1);
             String formatted = logAppender.list.get(0).getFormattedMessage();
             assertThat(formatted)
@@ -273,18 +252,15 @@ class ObservabilityContractTest {
         @Test
         @DisplayName("special characters in errorMessage are escaped as valid JSON")
         void specialCharactersInErrorMessageAreEscaped() {
-            // Arrange
             String rawErrorMessage = "line1\"quote\\slash\nline2\r\ttab\b\f\u0001end";
             RetryableProcessingException failure = new RetryableProcessingException(rawErrorMessage);
             MessageEnvelope<String> envelope = envelope("m-escape", ROUTING_KEY, Map.of(), Map.of(), "ok");
             when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectErrorMatches(error -> error == failure)
                     .verify();
 
-            // Assert
             assertThat(logAppender.list).hasSize(1);
             String formatted = logAppender.list.get(0).getFormattedMessage();
             assertThat(formatted).doesNotContain("\n").doesNotContain("\r").doesNotContain("\t").doesNotContain("\u0001");

@@ -7,12 +7,7 @@ import com.template.batchconsumer.domain.model.MessageEnvelope;
 import com.template.batchconsumer.domain.model.ProcessingOutcome;
 import reactor.core.publisher.Mono;
 
-/**
- * Living example implementation of {@link MessageProcessor} and source for
- * {@code scripts/scaffold-consumer.sh}.
- */
 public class SampleMessageProcessor implements MessageProcessor<SamplePayload> {
-
     public static final String RETRYABLE_TRIGGER = "FAIL_RETRYABLE";
     public static final String NON_RETRYABLE_TRIGGER = "FAIL_FATAL";
 

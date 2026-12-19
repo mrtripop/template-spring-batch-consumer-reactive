@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# POSIX [^[:space:]] keeps bash 3.2 compatibility (no \s); explicit ASCII letters avoid glibc [a-z] collation quirks while keeping UTF-8 length counting.
 readonly COMMIT_PATTERN='^(feat|fix|refactor|test|docs|chore|perf|ci|build)(\([abcdefghijklmnopqrstuvwxyz0123456789][abcdefghijklmnopqrstuvwxyz0123456789._/-]*\))?!?: [^[:space:]].{1,99}$'
 
 print_usage_error() {

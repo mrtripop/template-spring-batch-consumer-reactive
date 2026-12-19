@@ -28,7 +28,6 @@ import static org.mockito.Mockito.when;
 
 @DisplayName("Consumer orchestration service")
 class ConsumerOrchestrationServiceTest {
-
     private MessageProcessor<String> messageProcessor;
     private ConsumerLifecycleControlPort lifecycleControlPort;
     private SimpleMeterRegistry meterRegistry;
@@ -44,7 +43,6 @@ class ConsumerOrchestrationServiceTest {
                 SampleFixture.CONSUMER_ID, SampleFixture.BROKER, messageProcessor, meterRegistry, lifecycleControlPort);
     }
 
-    /** Builds an envelope for this consumer/source, varying only offset and key per test. */
     private MessageEnvelope<String> envelope(long offset, String key) {
         return new MessageEnvelope<>(
                 SampleFixture.SOURCE + "-0-" + offset,
@@ -60,20 +58,16 @@ class ConsumerOrchestrationServiceTest {
     @Nested
     @DisplayName("consume() outcomes")
     class ConsumeOutcomes {
-
         @Test
         @DisplayName("a successful process() records SUCCESS and the processing duration with broker tag")
         void consumeRecordsSuccessOutcomeAndDuration() {
-            // Arrange
             MessageEnvelope<String> envelope = envelope(1L, "k1");
             when(messageProcessor.process(envelope)).thenReturn(Mono.just(ProcessingOutcome.SUCCESS));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectNext(ProcessingOutcome.SUCCESS)
                     .verifyComplete();
 
-            // Assert
             assertThat(meterRegistry.counter(
                     MetricNames.MESSAGES_PROCESSED,
                     MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
@@ -90,17 +84,14 @@ class ConsumerOrchestrationServiceTest {
         @Test
         @DisplayName("a RetryableProcessingException records RETRYABLE_FAILURE with broker tag and propagates the error")
         void consumeRecordsRetryableFailureOutcomeAndPropagatesError() {
-            // Arrange
             MessageEnvelope<String> envelope = envelope(2L, "k2");
             RetryableProcessingException failure = new RetryableProcessingException("transient");
             when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectErrorMatches(error -> error == failure)
                     .verify();
 
-            // Assert
             assertThat(meterRegistry.counter(
                     MetricNames.MESSAGES_PROCESSED,
                     MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
@@ -117,17 +108,14 @@ class ConsumerOrchestrationServiceTest {
         @Test
         @DisplayName("a NonRetryableProcessingException records NON_RETRYABLE_FAILURE with broker tag and propagates the error")
         void consumeRecordsNonRetryableFailureOutcomeAndPropagatesError() {
-            // Arrange
             MessageEnvelope<String> envelope = envelope(3L, "k3");
             NonRetryableProcessingException failure = new NonRetryableProcessingException("fatal");
             when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
 
-            // Act
             StepVerifier.create(service.consume(envelope))
                     .expectErrorMatches(error -> error == failure)
                     .verify();
 
-            // Assert
             assertThat(meterRegistry.counter(
                     MetricNames.MESSAGES_PROCESSED,
                     MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
@@ -145,23 +133,19 @@ class ConsumerOrchestrationServiceTest {
     @Nested
     @DisplayName("lifecycle delegation")
     class LifecycleDelegation {
-
         @Test
         @DisplayName("start/pause/resume/stop/status/statuses all delegate to the control port")
         void lifecycleMethodsDelegateToControlPort() {
-            // Arrange
             ConsumerStatus expectedStatus = new ConsumerStatus(
                     SampleFixture.CONSUMER_ID, ConsumerStatus.State.RUNNING, Instant.now());
             when(lifecycleControlPort.status(SampleFixture.CONSUMER_ID)).thenReturn(expectedStatus);
             when(lifecycleControlPort.statuses()).thenReturn(List.of(expectedStatus));
 
-            // Act
             service.start(SampleFixture.CONSUMER_ID);
             service.pause(SampleFixture.CONSUMER_ID);
             service.resume(SampleFixture.CONSUMER_ID);
             service.stop(SampleFixture.CONSUMER_ID);
 
-            // Assert
             assertThat(service.status(SampleFixture.CONSUMER_ID)).isEqualTo(expectedStatus);
             assertThat(service.statuses()).containsExactly(expectedStatus);
             verify(lifecycleControlPort).start(SampleFixture.CONSUMER_ID);

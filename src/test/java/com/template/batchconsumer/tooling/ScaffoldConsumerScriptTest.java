@@ -20,7 +20,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("Consumer scaffolding script")
 class ScaffoldConsumerScriptTest {
-
     private static final Path SCAFFOLD_SCRIPT = Path.of("scripts", "scaffold-consumer.sh");
     private static final Path SOURCE_ROOT = Path.of("src");
     private static final String ROOT_FLAG = "--root";
@@ -150,18 +149,14 @@ class ScaffoldConsumerScriptTest {
     @Nested
     @DisplayName("script contract")
     class ScriptContract {
-
         @Test
         @DisplayName("scaffold script exists as an executable file")
         void scaffoldScriptExistsAndIsExecutable() {
-            // Arrange
             Path script = SCAFFOLD_SCRIPT;
 
-            // Act
             boolean isRegularFile = Files.isRegularFile(script);
             boolean isExecutable = Files.isExecutable(script);
 
-            // Assert
             assertThat(isRegularFile).isTrue();
             assertThat(isExecutable).isTrue();
         }
@@ -169,14 +164,11 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("missing sample source files fail cleanly without creating output")
         void missingSampleSourcesFailCleanly() throws IOException, InterruptedException {
-            // Arrange
             Path emptyWorkspace = Files.createDirectories(tempDir.resolve("empty-workspace"));
             Path missingSampleSource = emptyWorkspace.resolve(MAIN_BASE + "/application/sample/SamplePayload.java");
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, emptyWorkspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains(emptyWorkspace.relativize(missingSampleSource).toString());
@@ -187,17 +179,13 @@ class ScaffoldConsumerScriptTest {
     @Nested
     @DisplayName("scaffolding a valid feature")
     class ValidScaffold {
-
         @Test
         @DisplayName("generates all consumer files with renamed symbols and zero leftover sample references")
         void generatesCleanConsumerSliceFromLivingSample() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isZero();
             assertThat(result.stderr()).isEmpty();
 
@@ -253,13 +241,10 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("succeeds when the --root path contains spaces")
         void supportsRootDirectoryWithSpaces() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace("workspace with spaces");
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isZero();
             assertThat(result.stderr()).isEmpty();
             for (Path generatedFile : allGeneratedPaths(workspace)) {
@@ -271,7 +256,6 @@ class ScaffoldConsumerScriptTest {
     @Nested
     @DisplayName("invalid arguments")
     class InvalidArguments {
-
         @ParameterizedTest
         @ValueSource(strings = {
                 "OrderCreated",
@@ -285,13 +269,10 @@ class ScaffoldConsumerScriptTest {
         })
         @DisplayName("rejects invalid feature names with non-zero exit and stderr error")
         void rejectsInvalidFeatureNames(String invalidFeature) throws IOException, InterruptedException {
-            // Arrange
             Path workspace = tempDir.resolve("unused-workspace");
 
-            // Act
             ScriptResult result = runScript(invalidFeature, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).isNotBlank();
@@ -300,13 +281,10 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("rejects missing feature argument")
         void rejectsMissingFeatureArgument() throws IOException, InterruptedException {
-            // Arrange
             String[] noArgs = new String[0];
 
-            // Act
             ScriptResult result = runScript(noArgs);
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).isNotBlank();
@@ -315,13 +293,10 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("rejects unknown option flags")
         void rejectsUnknownFlag() throws IOException, InterruptedException {
-            // Arrange
             String unknownFlag = "--unknown";
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, unknownFlag);
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains(unknownFlag);
@@ -330,13 +305,10 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("rejects --root when its directory argument is missing")
         void rejectsMissingRootValue() throws IOException, InterruptedException {
-            // Arrange
             String flag = ROOT_FLAG;
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, flag);
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains(flag);
@@ -346,11 +318,9 @@ class ScaffoldConsumerScriptTest {
     @Nested
     @DisplayName("overwrite protection")
     class OverwriteProtection {
-
         @Test
         @DisplayName("fails on a second run without modifying existing generated files")
         void refusesToOverwriteExistingFiles() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             ScriptResult firstRun = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
             assertThat(firstRun.exitCode()).isZero();
@@ -358,10 +328,8 @@ class ScaffoldConsumerScriptTest {
             String sentinelContent = "// keep existing file intact\n";
             Files.writeString(payloadPath, sentinelContent, StandardCharsets.UTF_8);
 
-            // Act
             ScriptResult secondRun = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(secondRun.exitCode()).isNotZero();
             assertThat(secondRun.stdout()).isEmpty();
             assertThat(secondRun.stderr()).contains(workspace.relativize(payloadPath).toString());
@@ -371,16 +339,13 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("leaves no partial files or directories when only one destination already exists")
         void abortsBeforeCreatingAnyFilesOnPartialCollision() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             Path collidingFixture = generatedFixturePath(workspace);
             String sentinelContent = "// pre-existing fixture\n";
             Files.writeString(collidingFixture, sentinelContent, StandardCharsets.UTF_8);
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains(workspace.relativize(collidingFixture).toString());
@@ -394,16 +359,13 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("leaves no partial files or directories when a destination parent path is a regular file")
         void abortsCleanlyWhenDestinationParentIsAFile() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             Path blockingParent = generatedProcessorTestPath(workspace).getParent();
             String sentinelContent = "not a directory\n";
             Files.writeString(blockingParent, sentinelContent, StandardCharsets.UTF_8);
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains(workspace.relativize(blockingParent).toString());
@@ -417,17 +379,14 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("refuses to overwrite a dangling symlink at a destination path")
         void refusesToOverwriteDanglingSymlink() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             Path payloadPath = generatedPayloadPath(workspace);
             Files.createDirectories(payloadPath.getParent());
             Path missingTarget = tempDir.resolve("missing-target.java");
             Files.createSymbolicLink(payloadPath, missingTarget);
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains(workspace.relativize(payloadPath).toString());
@@ -443,7 +402,6 @@ class ScaffoldConsumerScriptTest {
     @Nested
     @DisplayName("fixture stripping")
     class FixtureStripping {
-
         private static final String SAMPLE_FIXTURE_REL = TEST_BASE + "/fixture/SampleFixture.java";
         private static final String PUBLIC_METHOD_SIGNATURE =
                 "public static SampleConsumerProperties consumerProperties() {";
@@ -458,17 +416,14 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("strips a package-private consumerProperties method cleanly")
         void stripsPackagePrivateConsumerPropertiesMethod() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             mutateSampleFixture(
                     workspace,
                     PUBLIC_METHOD_SIGNATURE,
                     "static SampleConsumerProperties consumerProperties() {");
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isZero();
             String generatedFixture = Files.readString(generatedFixturePath(workspace), StandardCharsets.UTF_8);
             assertThat(generatedFixture)
@@ -480,17 +435,14 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("ignores an unclosed brace inside a trailing line comment on the signature line")
         void ignoresBraceInTrailingLineCommentOnSignatureLine() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             mutateSampleFixture(
                     workspace,
                     PUBLIC_METHOD_SIGNATURE,
                     PUBLIC_METHOD_SIGNATURE + " // unclosed {");
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isZero();
             String generatedFixture = Files.readString(generatedFixturePath(workspace), StandardCharsets.UTF_8);
             assertThat(generatedFixture)
@@ -502,17 +454,14 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("fails with no partial output when consumerProperties has an unclosed brace")
         void failsWithoutPartialOutputWhenConsumerPropertiesIsUnclosed() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             mutateSampleFixture(
                     workspace,
                     PUBLIC_METHOD_SIGNATURE,
                     "public static SampleConsumerProperties consumerProperties() // unclosed {");
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains("consumerProperties()");
@@ -522,17 +471,14 @@ class ScaffoldConsumerScriptTest {
         @Test
         @DisplayName("fails with no partial output when the import remains after the method is renamed")
         void failsWithoutPartialOutputWhenMethodSignatureChanges() throws IOException, InterruptedException {
-            // Arrange
             Path workspace = copySourcesToTempWorkspace();
             mutateSampleFixture(
                     workspace,
                     PUBLIC_METHOD_SIGNATURE,
                     "public static SampleConsumerProperties buildProperties() {");
 
-            // Act
             ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
 
-            // Assert
             assertThat(result.exitCode()).isNotZero();
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).contains("SampleConsumerProperties");

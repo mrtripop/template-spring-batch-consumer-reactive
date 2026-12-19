@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 public class ConsumerOrchestrationService<T> implements ConsumeMessageUseCase<T>, ConsumerLifecycleUseCase {
-
     private static final Logger log = LoggerFactory.getLogger(ConsumerOrchestrationService.class);
 
     private final String consumerId;
@@ -55,7 +54,6 @@ public class ConsumerOrchestrationService<T> implements ConsumeMessageUseCase<T>
                 });
     }
 
-    // Counts delivery attempts, not unique messages — retries emit one metric increment and log line per attempt.
     private void recordOutcome(
             MessageEnvelope<T> envelope,
             ProcessingOutcome outcome,

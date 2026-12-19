@@ -36,7 +36,6 @@ import static org.mockito.Mockito.when;
 
 @DisplayName("Kafka consumer config")
 class KafkaConsumerConfigTest {
-
     private static final String BOOTSTRAP_SERVERS = "localhost:9092";
 
     private final KafkaConsumerConfig config = new KafkaConsumerConfig();
@@ -44,22 +43,18 @@ class KafkaConsumerConfigTest {
     @Nested
     @DisplayName("consumer factory")
     class SampleConsumerFactory {
-
         @Test
         @DisplayName("wraps its value deserializer for poison-pill safety")
         void wrapsValueDeserializerForPoisonPillSafety() {
-            // Act
             ConsumerFactory<String, SamplePayload> consumerFactory =
                     config.sampleConsumerFactory(BOOTSTRAP_SERVERS, SampleFixture.consumerProperties());
 
-            // Assert
             assertThat(consumerFactory.getValueDeserializer()).isInstanceOf(ErrorHandlingDeserializer.class);
         }
 
         @Test
         @DisplayName("ignores unknown JSON properties when deserializing payloads")
         void ignoresUnknownJsonProperties() {
-            // Arrange
             String expectedId = "payload-1";
             String expectedMessage = "hello";
             byte[] jsonWithUnknownField = """
@@ -69,11 +64,9 @@ class KafkaConsumerConfigTest {
             ConsumerFactory<String, SamplePayload> consumerFactory =
                     config.sampleConsumerFactory(BOOTSTRAP_SERVERS, SampleFixture.consumerProperties());
 
-            // Act
             SamplePayload deserialized =
                     consumerFactory.getValueDeserializer().deserialize(SampleFixture.SOURCE, jsonWithUnknownField);
 
-            // Assert
             assertThat(deserialized).isEqualTo(SampleFixture.samplePayload(expectedId, expectedMessage));
         }
     }
@@ -81,21 +74,17 @@ class KafkaConsumerConfigTest {
     @Nested
     @DisplayName("listener container factory")
     class SampleKafkaListenerContainerFactory {
-
         @Test
         @SuppressWarnings("unchecked")
         @DisplayName("sets shutdown timeout above the blocking bridge timeout for graceful drain")
         void setsShutdownTimeoutAboveBlockTimeout() {
-            // Arrange
             SampleConsumerProperties properties = SampleFixture.consumerProperties();
             ConsumerFactory<String, SamplePayload> consumerFactory = mock(ConsumerFactory.class);
             DefaultErrorHandler errorHandler = mock(DefaultErrorHandler.class);
 
-            // Act
             ConcurrentKafkaListenerContainerFactory<String, SamplePayload> factory =
                     config.sampleKafkaListenerContainerFactory(consumerFactory, errorHandler, properties);
 
-            // Assert
             assertThat(factory.getContainerProperties().getShutdownTimeout())
                     .isEqualTo(properties.blockTimeoutMs() + KafkaConsumerConfig.SHUTDOWN_HEADROOM_MS);
         }
@@ -104,14 +93,10 @@ class KafkaConsumerConfigTest {
     @Nested
     @DisplayName("error handler")
     class ErrorHandler {
-
-        // DefaultErrorHandler exposes no public retry-listener accessor in this Spring Kafka version,
-        // so this asserts observable behavior (the retry metric increments) instead.
         @Test
         @SuppressWarnings("unchecked")
         @DisplayName("tags the retried metric with consumer and broker on a retryable failure")
         void tagsRetriedMetricOnRetryableFailure() {
-            // Arrange
             SampleConsumerProperties properties = new SampleConsumerProperties(
                     SampleFixture.CONSUMER_ID,
                     SampleFixture.BROKER,
@@ -128,11 +113,9 @@ class KafkaConsumerConfigTest {
             MessageListenerContainer container = mock(MessageListenerContainer.class);
             RuntimeException failure = new RuntimeException("boom");
 
-            // Act — first call records initial failure (deliveryAttempt=1); second is the first retry.
             errorHandler.handleOne(failure, record, consumer, container);
             errorHandler.handleOne(failure, record, consumer, container);
 
-            // Assert
             assertThat(meterRegistry.counter(
                     MetricNames.MESSAGES_RETRIED,
                     MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
@@ -143,7 +126,6 @@ class KafkaConsumerConfigTest {
         @SuppressWarnings("unchecked")
         @DisplayName("dead-letters non-retryable failures immediately with triage headers and preserved traceparent")
         void deadLettersNonRetryableFailureWithTriageHeadersAndTraceparent() {
-            // Arrange
             String traceHeader = "traceparent";
             String traceValue = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
             KafkaTemplate<Object, Object> kafkaTemplate = mock(KafkaTemplate.class);
@@ -159,11 +141,9 @@ class KafkaConsumerConfigTest {
                     "listener failed", new NonRetryableProcessingException("invalid message"));
             Instant beforeFailure = Instant.now();
 
-            // Act
             errorHandler.handleOne(failure, record, consumer, container);
             Instant afterFailure = Instant.now();
 
-            // Assert
             assertThat(meterRegistry.counter(
                     MetricNames.MESSAGES_DEAD_LETTER,
                     MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
@@ -194,7 +174,6 @@ class KafkaConsumerConfigTest {
         @SuppressWarnings("unchecked")
         @DisplayName("preserves DeserializationException as dlq.error-type instead of its inner cause")
         void preservesDeserializationExceptionAsDlqErrorType() {
-            // Arrange
             SampleConsumerProperties properties = new SampleConsumerProperties(
                     SampleFixture.CONSUMER_ID,
                     SampleFixture.BROKER,
@@ -212,10 +191,8 @@ class KafkaConsumerConfigTest {
             DeserializationException failure = new DeserializationException(
                     "malformed json", new byte[0], false, new IllegalArgumentException("unexpected token"));
 
-            // Act
             errorHandler.handleOne(failure, record, consumer, container);
 
-            // Assert
             ArgumentCaptor<ProducerRecord<Object, Object>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
             verify(kafkaTemplate).send(captor.capture());
             assertThat(readHeader(captor.getValue().headers(), KafkaConsumerConfig.HEADER_DLQ_ERROR_TYPE))
@@ -226,7 +203,6 @@ class KafkaConsumerConfigTest {
         @SuppressWarnings("unchecked")
         @DisplayName("unwraps nested TimestampedException and ListenerExecutionFailedException for dlq.error-type")
         void unwrapsNestedTimestampedAndListenerWrapperExceptionsForDlqErrorType() {
-            // Arrange
             KafkaTemplate<Object, Object> kafkaTemplate = mock(KafkaTemplate.class);
             when(kafkaTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
             DefaultErrorHandler errorHandler =
@@ -237,10 +213,8 @@ class KafkaConsumerConfigTest {
             Exception failure = new TimestampedException(new ListenerExecutionFailedException(
                     "listener failed", new NonRetryableProcessingException("invalid message")));
 
-            // Act
             errorHandler.handleOne(failure, record, consumer, container);
 
-            // Assert
             ArgumentCaptor<ProducerRecord<Object, Object>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
             verify(kafkaTemplate).send(captor.capture());
             assertThat(readHeader(captor.getValue().headers(), KafkaConsumerConfig.HEADER_DLQ_ERROR_TYPE))
