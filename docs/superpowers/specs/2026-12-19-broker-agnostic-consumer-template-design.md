@@ -1,24 +1,29 @@
-# Broker-Agnostic Consumer Template — Blueprint & Reference Design
+# Broker-Agnostic Consumer Template (`template-batch-consumer`) — Blueprint & Reference Design
 
 Date: 2026-12-19
-Status: Approved (pending written spec review)
+Status: Approved (revised for language/framework neutrality + naming conventions; pending written spec review)
 
 ## 1. Purpose & Scope
 
-This specification defines a **language- and framework-agnostic blueprint** for building event-driven consumer services that are decoupled from any specific message broker (Kafka, RabbitMQ, AWS SQS, etc.), alongside the concrete refactoring scope to align the existing Spring Boot reference repository (`template-spring-batch-consumer-reactive`) with this blueprint.
+This specification defines a **language-, framework-, and execution-model-agnostic blueprint** for building event-driven consumer applications (`template-batch-consumer`) that are decoupled from any specific message broker (Kafka, RabbitMQ, AWS SQS, etc.) and portable across stacks (e.g., Spring Boot, Quarkus, Go, TypeScript, Python) and concurrency models (blocking/virtual threads, reactive, async/await, goroutines).
 
-The blueprint standardizes four pillars:
-1. **Project structure & architectural boundaries** (Single-Module Hexagonal + automated fitness checks).
-2. **Broker-neutral interfaces & architecture** (single-message default, broker-native retry/DLQ, and an explicit extension seam for ETL / bulk-write workloads).
-3. **Production observability & operational control** (broker-neutral golden metrics, OpenTelemetry tracing + Span Links for batch/ETL, Canonical Log Lines, and runtime lifecycle ops).
-4. **AI-agent contribution workflow** (actionable playbooks for adding business logic and swapping brokers, enforced by computational guardrails and a thin copy-from-sample scaffolding script).
+The blueprint standardizes five pillars:
+1. **Cross-language naming conventions** (repositories, layers, types, config keys, metrics, logs).
+2. **Project structure & architectural boundaries** (Single-Module Hexagonal + automated fitness checks).
+3. **Broker-neutral interfaces & architecture** (single-message default, broker-native retry/DLQ, and an explicit extension seam for ETL / bulk-write workloads).
+4. **Production observability & operational control** (broker-neutral golden metrics, OpenTelemetry tracing + Span Links for batch/ETL, Canonical Log Lines, and runtime lifecycle ops).
+5. **AI-agent contribution workflow** (actionable playbooks for adding business logic and swapping brokers, enforced by computational guardrails and a thin copy-from-sample scaffolding script).
+
+The existing repository (`template-spring-batch-consumer-reactive`, planned to be renamed to `template-batch-consumer`) serves purely as **one concrete reference sample implementation** (Section 8) proving the blueprint end-to-end — never as a runtime constraint on the blueprint itself.
 
 ## 2. At a Glance
 
 | Area | Decision |
 |---|---|
-| Target scope | Language-agnostic blueprint + Spring Boot 4 / Java 21 reference sample |
+| Target scope | Language-, framework-, and runtime-agnostic blueprint (`template-batch-consumer`) |
+| Reference sample | Current repo (Java 21 / Spring Boot) refactored to conform to this blueprint; future stacks (e.g., Quarkus, Go, TS) follow the same contract |
 | Broker binding model | **1 service = 1 broker** (swappable inbound/outbound adapters; core is 100% broker-free) |
+| Execution model | **Stack-defined** — imperative/virtual threads, reactive, or async/await; blueprint interfaces express pure contracts without tying to `Mono`/`Flux` or any async library |
 | Processing model | **Single-message default** (`MessageProcessor<T>`) + documented **ETL / bulk-write extension seam** (`BatchMessageProcessor<T>`) |
 | Retry & Dead-Letter | **Core classifies** (`SUCCESS`, `RETRYABLE_FAILURE`, `NON_RETRYABLE_FAILURE`); **Broker Adapter executes** native retry/backoff/DLQ |
 | Architecture style | Single-module Hexagonal (`domain`, `application`, `adapter.in`, `adapter.out`, `config`) |
@@ -26,19 +31,73 @@ The blueprint standardizes four pillars:
 | Tracing | OpenTelemetry W3C `traceparent` propagation; 1:1 parent-child for single-message; **OTel Span Links** for batch/ETL |
 | Logging | **Canonical Log Lines** — exactly 1 wide structured JSON log line per message attempt at completion; zero raw payload / PII |
 | Operational control | Standard lifecycle ops (`START`, `STOP`, `PAUSE`, `RESUME`, `STATUS`) via `ConsumerLifecycleUseCase` + `ConsumerLifecycleControlPort` |
-| Agent guardrails | `AGENTS.md` + 2 playbooks + computational checks (ArchUnit, BlockHound, Observability Contract Tests) |
-| Scaffolding | **Living sample slice** + **thin copy-from-sample script** (`./scripts/new-consumer.sh`) with CI smoke test |
+| Agent guardrails | `AGENTS.md` + 2 playbooks + stack-native computational checks (architecture lint, observability contract tests) |
+| Scaffolding | **Living sample slice** + **thin copy-from-sample script** (`./scripts/new-consumer.sh`) with automated smoke test |
 
 ---
 
-## 3. Project Structure & Architectural Boundaries
+## 3. Cross-Language Naming Conventions
 
-Every consumer repository following this blueprint uses the same logical layout (mapped to idiomatic directories/packages in Java, Go, TypeScript, or Python):
+Strict, uniform naming ensures humans and AI agents recognize every concept immediately across Spring Boot, Quarkus, Go, TypeScript, and Python repositories.
+
+### 3.1 Repository & Feature Identifiers
+
+| Artifact | Convention | Example |
+|---|---|---|
+| Template repository | `template-batch-consumer` (or `template-batch-consumer-<stack>` if split per stack) | `template-batch-consumer`, `template-batch-consumer-quarkus` |
+| Concrete consumer service repo | `<domain>-<capability>-consumer` (`kebab-case`) | `order-fulfillment-consumer` |
+| Feature / slice name | `kebab-case` in config/scripts; idiomatic module name in code | `order-created` -> `order_created` / `ordercreated` |
+| `consumerId` | `kebab-case`, ends with `-consumer` | `order-created-consumer` |
+| `broker` identifier | lowercase canonical name | `kafka`, `rabbitmq`, `sqs`, `pubsub` |
+| Dead-letter destination | `{source}-dlq` (or `{source}-dlt` when Kafka org convention requires `-dlt`) | `order-events-dlq` |
+| Retry destination (ETL non-blocking) | `{source}-retry` | `order-events-retry` |
+
+### 3.2 Canonical Architecture Layers & Type Names
+
+All stacks MUST keep the same **semantic names** for layers, ports, domain types, and services, adapting only casing to language idioms:
+
+| Concept | Canonical Name | Java (Spring / Quarkus) | TypeScript | Go | Python |
+|---|---|---|---|---|---|
+| Domain models dir | `domain/model` | `domain.model` | `domain/model/` | `internal/domain/model` | `domain/model/` |
+| Domain errors dir | `domain/exception` (or `error`) | `domain.exception` | `domain/error/` | `internal/domain/errs` | `domain/errors/` |
+| Inbound ports dir | `application/port/in` | `application.port.in` | `application/port/in/` | `internal/application/port/in` | `application/port/inbound/` |
+| Outbound ports dir | `application/port/out` | `application.port.out` | `application/port/out/` | `internal/application/port/out` | `application/port/outbound/` |
+| Orchestration dir | `application/service` | `application.service` | `application/service/` | `internal/application/service` | `application/service/` |
+| Observability constants | `application/observability` (or `metrics`) | `MetricNames` | `metric-names.ts` | `metric_names.go` | `metric_names.py` |
+| Inbound broker adapter | `adapter/in/<broker>` | `adapter.in.<broker>` | `adapter/in/<broker>/` | `internal/adapter/in/<broker>` | `adapter/inbound/<broker>/` |
+| Inbound ops adapter | `adapter/in/ops` (or `web`) | `adapter.in.web` / `ops` | `adapter/in/ops/` | `internal/adapter/in/ops` | `adapter/inbound/ops/` |
+| Outbound broker adapter | `adapter/out/<broker>` | `adapter.out.<broker>` | `adapter/out/<broker>/` | `internal/adapter/out/<broker>` | `adapter/outbound/<broker>/` |
+| Composition root | `config` | `config` | `config/` | `internal/config` | `config/` |
+
+#### Canonical Core Symbols (Must Keep Identical Semantics Across Stacks)
+
+- **Domain Models**: `MessageEnvelope<T>`, `ProcessingOutcome` (`SUCCESS`, `RETRYABLE_FAILURE`, `NON_RETRYABLE_FAILURE`), `ConsumerStatus` (`RUNNING`, `PAUSED`, `STOPPED`), `BatchProcessingResult` *(ETL opt-in)*.
+- **Domain Errors**: `RetryableProcessingError` / `RetryableProcessingException`, `NonRetryableProcessingError` / `NonRetryableProcessingException`.
+- **Ports**: `MessageProcessor<T>`, `BatchMessageProcessor<T>` *(ETL opt-in)*, `ConsumeMessageUseCase<T>`, `ConsumerLifecycleUseCase`, `ConsumerLifecycleControlPort`.
+- **Orchestration**: `ConsumerOrchestrationService`.
+- **Adapters**: `<Feature><Broker>ListenerAdapter` (e.g., `OrderCreatedKafkaListenerAdapter`, `OrderCreatedSqsListenerAdapter`), `<Broker>ListenerLifecycleAdapter`, `ConsumerLifecycleEndpoint` (or `ConsumerLifecycleHandler`).
+- **Constants**: `MetricNames` (single source of truth for metric names and tag keys).
+
+### 3.3 Configuration, Metrics & Log Field Naming
+
+- **Config keys**: hierarchical `kebab-case` (YAML/properties) or `UPPER_SNAKE_CASE` (env vars) under `consumer.<feature>.*`:
+  - `consumer.<feature>.id`
+  - `consumer.<feature>.broker` (`kafka` | `rabbitmq` | `sqs`)
+  - `consumer.<feature>.source` (topic or queue name)
+  - `consumer.<feature>.concurrency`
+  - `consumer.<feature>.retry.{max-attempts,initial-interval-ms,multiplier,max-interval-ms}`
+- **Metrics**: dot-separated `lowercase.snake_case` (`consumer.messages.processed`, `consumer.messages.dead_letter`, `consumer.processing.duration`).
+- **Canonical log fields**: `camelCase` JSON keys matching OpenTelemetry/observability tooling conventions (`traceId`, `spanId`, `consumerId`, `messageId`, `routingKey`, `durationMs`, `errorType`, `errorMessage`, `deadLettered`, `attrs`).
+
+---
+
+## 4. Project Structure & Architectural Boundaries
+
+Every consumer repository following this blueprint uses the same single-module Hexagonal layout:
 
 ```text
 <repo-root>/
 ├── AGENTS.md                        # Cross-agent entrypoint: invariants, repo map, links to playbooks
-├── CLAUDE.md                        # Tool-specific supplement (references AGENTS.md)
 ├── scripts/
 │   └── new-consumer.sh              # Thin copy-from-sample generator (zero template drift)
 ├── docs/
@@ -46,46 +105,43 @@ Every consumer repository following this blueprint uses the same logical layout 
 │   └── agent-guides/
 │       ├── add-business-logic.md    # Step-by-step playbook for adding a MessageProcessor slice
 │       └── swap-broker-adapter.md   # Step-by-step playbook for swapping/adding a broker adapter
-├── src/main/<root-pkg>/
+├── src/main/<root>/
 │   ├── domain/                      # Pure data & error taxonomy (zero framework/broker imports)
 │   │   ├── model/                   # MessageEnvelope, ProcessingOutcome, ConsumerStatus
-│   │   └── exception/               # RetryableProcessingException, NonRetryableProcessingException
-│   ├── application/                 # Orchestration + Ports (zero broker SDK imports)
+│   │   └── exception/ (or error/)   # Retryable & NonRetryable errors
+│   ├── application/                 # Orchestration + Ports (zero framework/broker SDK imports)
 │   │   ├── port/
 │   │   │   ├── in/                  # ConsumeMessageUseCase, MessageProcessor, ConsumerLifecycleUseCase
 │   │   │   └── out/                 # ConsumerLifecycleControlPort, domain outbound ports
 │   │   ├── service/                 # ConsumerOrchestrationService (metrics, canonical log, lifecycle)
-│   │   ├── metrics/                 # MetricNames (single source of truth for metric & tag constants)
-│   │   ├── logging/                 # CanonicalLogEvent / safe structured log fields
+│   │   ├── metrics/                 # MetricNames (single source of truth)
 │   │   └── sample/                  # Disposable living example slice (source for new-consumer.sh)
 │   ├── adapter/
 │   │   ├── in/
 │   │   │   ├── <broker>/            # e.g. kafka/, rabbitmq/, sqs/ — broker record -> MessageEnvelope
-│   │   │   └── web/ (or ops/)       # Operational lifecycle endpoint (Actuator / HTTP)
+│   │   │   └── ops/ (or web/)       # Operational lifecycle endpoint (HTTP / Actuator / Health)
 │   │   └── out/
 │   │       └── <broker>/            # e.g. kafka/ — implements ConsumerLifecycleControlPort
 │   └── config/                      # Composition root: DI/wiring, broker config, properties
-└── src/test/<root-pkg>/
-    ├── architecture/                # HexagonalArchitectureTest, BusinessLogicConventionsTest, BlockHoundGuardTest
-    ├── observability/               # OtelContextPropagationTest, ObservabilityContractTest
+└── src/test/<root>/
+    ├── architecture/                # Architecture & convention fitness tests
+    ├── observability/               # Trace context propagation & observability contract tests
     ├── fixture/                     # Shared test data builders (Object Mother)
-    └── <layer>/                     # Unit tests + Testcontainers integration tests
+    └── <layer>/                     # Unit tests + broker container integration tests
 ```
 
-### Dependency & Isolation Rules (Enforced Automatically)
+### Dependency & Isolation Rules (Enforced Automatically in CI)
 
 1. **Strict Hexagonal direction**: `config` -> `adapter.*` -> `application` -> `domain`. No reverse dependencies.
 2. **No adapter shortcut**: `adapter.in.*` must never import `adapter.out.*` directly; all outbound calls pass through `application.port.out.*`.
-3. **Broker isolation**: `domain` and `application` must never import any broker SDK or framework packages:
-   - Java sample blocks: `org.springframework..`, `org.apache.kafka..`, `reactor.kafka..`, `com.rabbitmq..`, `org.springframework.amqp..`, `software.amazon.awssdk..`, `io.awspring..`, `io.r2dbc..`.
-   - Equivalent lint rules apply in other languages (`dependency-cruiser` in TypeScript, `go-arch-lint` in Go).
-4. **Observability facade exception**: `application` may depend on vendor-neutral observability facades (Micrometer, SLF4J, OpenTelemetry API) in the orchestration layer only.
+3. **Framework & broker isolation**: `domain` and `application` must never import any web/DI framework (Spring, Quarkus, NestJS, FastAPI) or any broker SDK (Kafka, RabbitMQ/AMQP, AWS SQS, Pub/Sub).
+4. **Observability facade exception**: `application` may depend on vendor-neutral observability facades (e.g., Micrometer/SLF4J in Java, OpenTelemetry API in Go/TS/Python) inside orchestration/observability packages only.
 
 ---
 
-## 4. Core Interfaces, Broker-Neutral Envelope & ETL Extension Seam
+## 5. Core Interfaces, Broker-Neutral Envelope & ETL Extension Seam
 
-### 4.1 Broker-Neutral `MessageEnvelope<T>`
+### 5.1 Broker-Neutral `MessageEnvelope<T>`
 
 `MessageEnvelope<T>` replaces broker-specific fields (`topic`, `partition`, `offset`, `key`) with universal messaging fields:
 
@@ -97,68 +153,82 @@ Every consumer repository following this blueprint uses the same logical layout 
 | `routingKey` | `String` | Nullable | Record key | Routing key | `MessageGroupId` |
 | `headers` | `Map<String, String>` | Yes (immutable, default empty) | Record headers (UTF-8) | AMQP headers | `MessageAttributes` |
 | `attributes` | `Map<String, String>` | Yes (immutable, default empty) | `kafka.partition`, `kafka.offset` | `amqp.deliveryTag`, `amqp.exchange` | `sqs.receiptHandle`, `sqs.receiveCount` |
-| `receivedAt` | `Instant` | Yes (non-null) | `Instant.now()` at adapter edge | `Instant.now()` at adapter edge | `Instant.now()` at adapter edge |
+| `receivedAt` | `Instant` / UTC timestamp | Yes (non-null) | Receive time at adapter edge | Receive time at adapter edge | Receive time at adapter edge |
 | `payload` | `T` | Yes (non-null, immutable) | Deserialized value | Deserialized body | Deserialized body |
 
-**Boundary rule**: Business logic (`MessageProcessor<T>`) reads `payload`, `messageId`, `routingKey`, and `headers`. It must **not** call `envelope.attributes()` (enforced by ArchUnit) so business logic never silently couples to broker-specific metadata. `attributes` exists solely for adapter diagnostics and the canonical log line.
+**Boundary rule**: Business logic (`MessageProcessor<T>`) reads `payload`, `messageId`, `routingKey`, and `headers`. It must **not** access `envelope.attributes()` (enforced by architecture lint) so business logic never silently couples to broker-specific metadata. `attributes` exists solely for adapter diagnostics and the canonical log line.
 
-### 4.2 Core Ports & Error Classification
+### 5.2 Core Ports & Error Classification
 
-- **Inbound ports (`application.port.in`)**:
-  - `MessageProcessor<T>`: `process(MessageEnvelope<T>) -> Mono<ProcessingOutcome>` (or synchronous `ProcessingOutcome` in imperative stacks). Primary extension point for business logic.
-  - `ConsumeMessageUseCase<T>`: `consume(MessageEnvelope<T>) -> Mono<ProcessingOutcome>`. Orchestration entrypoint called by inbound broker adapters.
-  - `ConsumerLifecycleUseCase`: `start(id)`, `stop(id)`, `pause(id)`, `resume(id)`, `status(id)`, `statuses()`.
-- **Outbound port (`application.port.out`)**:
-  - `ConsumerLifecycleControlPort`: identical lifecycle operations implemented per broker adapter (Kafka `KafkaListenerEndpointRegistry`, RabbitMQ `RabbitListenerEndpointRegistry`, SQS `MessageListenerContainerRegistry`).
+Interfaces are written below in language-neutral pseudocode. Each stack maps return types to its native execution model (e.g., `ProcessingOutcome` for blocking/virtual threads, `Mono<ProcessingOutcome>` for Reactor, `Uni<ProcessingOutcome>` for Quarkus Mutiny, `Promise<ProcessingOutcome>` for TypeScript, `(ProcessingOutcome, error)` for Go):
+
+```text
+interface MessageProcessor<T>:
+    process(envelope: MessageEnvelope<T>) -> Result<ProcessingOutcome>
+
+interface ConsumeMessageUseCase<T>:
+    consume(envelope: MessageEnvelope<T>) -> Result<ProcessingOutcome>
+
+interface ConsumerLifecycleUseCase:
+    start(consumerId: String)
+    stop(consumerId: String)
+    pause(consumerId: String)
+    resume(consumerId: String)
+    status(consumerId: String) -> ConsumerStatus
+    statuses() -> List<ConsumerStatus>
+
+interface ConsumerLifecycleControlPort:
+    # Same operations as ConsumerLifecycleUseCase; implemented per broker adapter
+```
 
 #### Error Taxonomy & Native Broker Execution
 
 Core/processor classifies outcomes only; the broker adapter executes native delivery semantics:
 
-| Core Outcome / Exception | Meaning | Kafka Adapter | RabbitMQ Adapter | AWS SQS Adapter |
+| Core Outcome / Error | Meaning | Kafka Adapter | RabbitMQ Adapter | AWS SQS Adapter |
 |---|---|---|---|---|
 | `ProcessingOutcome.SUCCESS` | Handled cleanly | Commit offset | `basicAck` | `DeleteMessage` |
-| `RetryableProcessingException` (or unhandled `RuntimeException`) | Transient failure (timeout, 5xx, DB lock) | `DefaultErrorHandler` exponential backoff -> `{source}-dlt` after `maxAttempts` | Reject/requeue to TTL retry queue or DLX retry policy | Leave un-deleted (visibility timeout + `maxReceiveCount` redrive to DLQ) |
-| `NonRetryableProcessingException` (or deserialization poison pill) | Permanent failure (invalid business data, malformed payload) | Skip retries; publish immediately via `DeadLetterPublishingRecoverer` to `{source}-dlt` | `basicReject(requeue=false)` -> DLX | Explicit send to configured DLQ + `DeleteMessage` |
+| `RetryableProcessingError` (or unhandled runtime error) | Transient failure (timeout, 5xx, DB lock) | Native backoff retry -> `{source}-dlq`/`-dlt` after `maxAttempts` | Reject/requeue to TTL retry queue or DLX retry policy | Leave un-deleted (visibility timeout + `maxReceiveCount` redrive to DLQ) |
+| `NonRetryableProcessingError` (or deserialization poison pill) | Permanent failure (invalid business data, malformed payload) | Skip retries; publish immediately to `{source}-dlq`/`-dlt` | `basicReject(requeue=false)` -> DLX | Explicit send to configured DLQ + `DeleteMessage` |
 
-### 4.3 ETL / Bulk-Write Extension Seam (Optional Opt-In)
+### 5.3 ETL / Bulk-Write Extension Seam (Optional Opt-In)
 
 Single-message processing (`MessageProcessor<T>`) is the default for all standard event workflows. For high-throughput ETL or bulk database write workloads that require reducing network/DB round-trips, a service opts into the standard batch contract without breaking Hexagonal boundaries:
 
 ```text
 interface BatchMessageProcessor<T>:
-    processBatch(envelopes: List<MessageEnvelope<T>>) -> BatchProcessingResult
+    processBatch(envelopes: List<MessageEnvelope<T>>) -> Result<BatchProcessingResult>
 
 record BatchProcessingResult(
     succeededIds: Set<String>,
-    retryableFailures: Map<String, Throwable>,
-    nonRetryableFailures: Map<String, Throwable>
+    retryableFailures: Map<String, Error>,
+    nonRetryableFailures: Map<String, Error>
 )
 ```
 
 #### Broker Partial-Failure Semantics (Especially Kafka)
 
-Because **Kafka commits a single cumulative offset per partition**, a Kafka batch adapter cannot skip failed records (e.g., messages 51–60 out of 100) while keeping them in the original partition. Therefore, any Kafka batch adapter implementing this seam must explicitly choose one of two documented modes according to workload SLA:
+Because **Kafka commits a single cumulative offset per partition**, a Kafka batch adapter cannot skip failed records (e.g., messages 51–60 out of 100) while keeping them in the original partition. Any Kafka batch adapter implementing this seam must explicitly choose one of two documented modes according to workload SLA:
 
 1. **`NON_BLOCKING_ROUTE` (Default for ETL / bulk write)**:
    - Persist succeeded items (1–50 and 61–100).
-   - Publish failed items (51–60) to a **Retry Topic** (`retryableFailures`) or **Dead-Letter Topic** (`nonRetryableFailures`) and confirm publish success **before** committing offset 100.
+   - Publish failed items (51–60) to `{source}-retry` (`retryableFailures`) or `{source}-dlq` (`nonRetryableFailures`) and confirm publish success **before** committing offset 100.
    - Result: No partition blocking, no reprocessing of 61–100, no message loss. Trade-off: relaxes strict ordering for 51–60 (mitigated in ETL via idempotent upserts + version/timestamp checks).
 2. **`STRICT_ORDER_SEEK` (For strict stateful ordering)**:
-   - Commit up to offset 50 and seek back to the first failed index (51) (e.g., Spring Kafka `BatchListenerFailedException`).
+   - Commit up to offset 50 and seek back to the first failed index (51).
    - Result: Preserves strict partition order. Trade-off: blocks the partition during retry and redelivers 61–100 (requires 100% idempotent writes).
 
 For SQS (`BatchItemFailure` response) and RabbitMQ (per-delivery `basicAck`/`basicNack`), partial failures map natively per `messageId`.
 
-*YAGNI note for the Spring Boot sample repo*: The reference sample keeps single-message (`MessageProcessor<T>`) as the active implementation and does **not** add unused dead `BatchMessageProcessor` classes; the contract lives in this blueprint and agent guides for services that opt into ETL/bulk mode.
+*YAGNI note for reference samples*: Single-message (`MessageProcessor<T>`) is the active implementation in the template; do **not** commit unused dead `BatchMessageProcessor` classes into starter repos until a concrete service opts in.
 
 ---
 
-## 5. Observability & Operational Control Standard
+## 6. Observability & Operational Control Standard
 
-### 5.1 Broker-Neutral Golden Metrics
+### 6.1 Broker-Neutral Golden Metrics
 
-All metrics are emitted via a neutral facade (Micrometer in Java) using constants from `MetricNames`. Kafka-specific naming (`dlt`) is replaced with broker-neutral `dead_letter`, and every metric carries `broker`:
+All metrics are emitted via the stack's neutral metrics facade (Micrometer, OpenTelemetry Metrics, Prometheus client) using constants from `MetricNames`:
 
 | Metric | Type | Allowed Tags | Meaning |
 |---|---|---|---|
@@ -166,14 +236,14 @@ All metrics are emitted via a neutral facade (Micrometer in Java) using constant
 | `consumer.processing.duration` | Timer / Histogram | `consumer`, `broker` | Duration of each processing attempt |
 | `consumer.messages.retried` | Counter | `consumer`, `broker` | Incremented once per broker retry attempt |
 | `consumer.messages.dead_letter` | Counter | `consumer`, `broker` | Incremented once per message routed to DLQ/DLT/DLX |
-| `consumer.batch.size` *(ETL opt-in)* | DistributionSummary | `consumer`, `broker` | Number of messages per batch |
+| `consumer.batch.size` *(ETL opt-in)* | DistributionSummary / Histogram | `consumer`, `broker` | Number of messages per batch |
 | `consumer.batch.duration` *(ETL opt-in)* | Timer / Histogram | `consumer`, `broker` | Duration of each batch execution |
 
-**Cardinality guardrail**: High-cardinality values (`messageId`, `routingKey`, `userId`, raw exception messages) are **strictly forbidden** as metric tags (verified by `ObservabilityContractTest`).
+**Cardinality guardrail**: High-cardinality values (`messageId`, `routingKey`, `userId`, raw error messages) are **strictly forbidden** as metric tags (verified by `ObservabilityContractTest`).
 
-### 5.2 Distributed Tracing (OpenTelemetry)
+### 6.2 Distributed Tracing (OpenTelemetry)
 
-- **Context propagation**: Extract W3C `traceparent` / `tracestate` from `MessageEnvelope.headers` at the inbound adapter edge and propagate across async/reactive boundaries.
+- **Context propagation**: Extract W3C `traceparent` / `tracestate` from `MessageEnvelope.headers` at the inbound adapter edge and propagate across async/concurrency boundaries.
 - **Single-message mode**: 1 message = 1 `CONSUMER` span (child of producer span) with OTel messaging semantic attributes (`messaging.system`, `messaging.destination.name`, `messaging.message.id`, `messaging.operation.name=process`).
 - **Batch / ETL mode (OTel Span Links)**: Because a single batch processes N independent producer traces, the batch `CONSUMER` span starts a new trace and attaches **Span Links** pointing to each message's producer `(traceId, spanId)`:
 
@@ -187,7 +257,7 @@ flowchart LR
 
 This preserves end-to-end navigation from any individual producer trace into the batch execution (and back from a slow batch to its upstream producers) without corrupting parent-child trace trees or inflating span counts.
 
-### 5.3 Canonical Log Lines (1 Wide Line per Message Attempt)
+### 6.3 Canonical Log Lines (1 Wide Line per Message Attempt)
 
 To minimize production log storage and eliminate noisy multi-line step logging, `ConsumerOrchestrationService` emits **exactly one wide Canonical Log Line at the completion of each delivery attempt** (inspired by Stripe's canonical log lines):
 
@@ -210,95 +280,98 @@ To minimize production log storage and eliminate noisy multi-line step logging, 
 ```
 
 - **Log level mapping**: `SUCCESS` -> `INFO`; `RETRYABLE_FAILURE` -> `WARN`; `NON_RETRYABLE_FAILURE` -> `ERROR`.
-- **Trace correlation**: `traceId` and `spanId` are injected automatically by the logging/OTel bridge (MDC).
+- **Trace correlation**: `traceId` and `spanId` are injected automatically by the stack's OTel/logging bridge (e.g., MDC in JVM, context logger in Go/TS).
 - **Privacy guardrail**: Raw `payload` and PII/secrets must **never** be logged by default.
-- **No scattered processor logs**: `MessageProcessor` implementations must not create their own `LoggerFactory` instances (enforced by ArchUnit) to guarantee 1 canonical line per attempt.
+- **No scattered processor logs**: `MessageProcessor` implementations must not instantiate their own loggers (enforced by architecture lint) to guarantee 1 canonical line per attempt.
 
-### 5.4 Operational Control Surface
+### 6.4 Operational Control Surface
 
 Every service exposes a consistent runtime lifecycle control surface backed by `ConsumerLifecycleUseCase` -> `ConsumerLifecycleControlPort`:
-- `GET /actuator/consumers` — list status of all registered consumers.
-- `GET /actuator/consumers/{consumerId}` — get status of a single consumer (`404` if unknown).
-- `POST /actuator/consumers/{consumerId}/{START|STOP|PAUSE|RESUME}` — mutate consumer container state (`404` if unknown).
-- **Security boundary**: Management endpoints must be isolated on a separate internal port (`management.server.port`) and/or protected by authentication/authorization before production deployment.
+- `GET /ops/consumers` (e.g., `/actuator/consumers` in Spring Boot, `/q/consumers` in Quarkus) — list status of all registered consumers.
+- `GET /ops/consumers/{consumerId}` — get status of a single consumer (`404` if unknown).
+- `POST /ops/consumers/{consumerId}/{START|STOP|PAUSE|RESUME}` — mutate consumer container state (`404` if unknown).
+- **Security boundary**: Management/ops endpoints must be isolated on a separate internal port and/or protected by authentication/authorization before production deployment.
 
 ---
 
-## 6. AI Agent Guidelines, Computational Guardrails & Scaffolding
+## 7. AI Agent Guidelines, Computational Guardrails & Scaffolding
 
-### 6.1 Documentation Structure for Agents
+### 7.1 Documentation Structure for Agents
 
-1. **`AGENTS.md`** (root entrypoint, referenced by `CLAUDE.md`): Concise repository map, non-negotiable architectural invariants, verification command (`./mvnw test`), and links to the two playbooks.
+1. **`AGENTS.md`** (root entrypoint): Concise repository map, naming conventions, non-negotiable architectural invariants, single verification command, and links to the two playbooks.
 2. **`docs/agent-guides/add-business-logic.md`**: Step-by-step recipe for contributing a new consumer feature:
    - Run `./scripts/new-consumer.sh <feature-name>` to scaffold files from the living `sample/` slice.
-   - Define immutable payload record and any outbound ports (`application/port/out/`).
-   - Implement `MessageProcessor<Payload>` (non-blocking, classify `RetryableProcessingException` vs `NonRetryableProcessingException`, no raw payload logging).
-   - Wire beans in `config/` and bind inbound adapter.
-   - Write unit tests (`@Nested`, `@DisplayName`, AAA, shared `fixture.*`) and integration test.
-   - Run the full computational verification gate (`./mvnw test`).
+   - Define immutable payload type and any outbound ports (`application/port/out/`).
+   - Implement `MessageProcessor<Payload>` (follow the stack's concurrency rules; classify `Retryable` vs `NonRetryable`; no raw payload logging).
+   - Wire dependencies in `config/` and bind inbound adapter.
+   - Write unit tests (grouped per scenario, Arrange-Act-Assert, shared `fixture`) and container integration test.
+   - Run the full computational verification gate.
 3. **`docs/agent-guides/swap-broker-adapter.md`**: Step-by-step recipe for switching or adding a broker (e.g., Kafka -> RabbitMQ or SQS):
    - **Untouched core**: `domain/`, `application/` (`MessageProcessor`, `ConsumeMessageUseCase`, `ConsumerOrchestrationService`, `MetricNames`).
    - **Replace/implement 3 components**:
      1. `adapter/in/<broker>/`: Map broker record -> `MessageEnvelope<T>`, extract W3C `traceparent`, call `ConsumeMessageUseCase`, map outcomes & deserialization failures to native retry/DLQ, and emit `retried`/`dead_letter` metrics with `broker=<name>`.
-     2. `adapter/out/<broker>/`: Implement `ConsumerLifecycleControlPort` wrapping the broker's container registry.
-     3. `config/<Broker>ConsumerConfig`: Wire container factory, native backoff/DLQ, and `@ConfigurationProperties`.
-   - Swap broker dependency in build file, update Testcontainers integration test to the target broker, and verify `HexagonalArchitectureTest` + `ObservabilityContractTest` pass.
+     2. `adapter/out/<broker>/`: Implement `ConsumerLifecycleControlPort` wrapping the broker's native container registry.
+     3. `config/<Broker>ConsumerConfig`: Wire container factory, native backoff/DLQ, and typed configuration properties.
+   - Swap broker dependency in build file, update container integration test to the target broker, and verify all architecture + observability contract tests pass.
    - Include the ETL/bulk-write opt-in checklist (`BatchMessageProcessor<T>`, Kafka `NON_BLOCKING_ROUTE` vs `STRICT_ORDER_SEEK`, OTel Span Links).
 
-### 6.2 Computational Feedback (Fail-Fast Guardrails)
+### 7.2 Computational Feedback (Fail-Fast Guardrails)
 
-Rules that can be checked mechanically are enforced in CI rather than left as prose:
+Rules that can be checked mechanically MUST be enforced in CI using each stack's native tooling (Java: ArchUnit + JUnit; TypeScript: `dependency-cruiser` + ESLint + Vitest; Go: `go-arch-lint` + `go test`; Python: `import-linter` + `pytest`):
 
-| Guardrail Suite | What It Enforces |
+| Guardrail Category | What It Enforces |
 |---|---|
-| `HexagonalArchitectureTest` (ArchUnit) | Layer dependency direction; no `adapter.in` -> `adapter.out`; bans Kafka, RabbitMQ, SQS, Spring, and R2DBC imports from `domain` and `application` |
-| `BusinessLogicConventionsTest` (ArchUnit) | Every `MessageProcessor` implementation resides in `application..`; `MessageProcessor` implementations must not import `org.slf4j.LoggerFactory`; `MessageProcessor` implementations (any `application..` class outside `application.service..` and `application.logging..`) must not call `MessageEnvelope.attributes()` (keeps business logic broker-neutral while letting orchestration emit canonical logs); `domain.model` types are immutable (`record` or all-final fields) |
-| `BlockHoundGuardTest` | Fails if any blocking call enters non-blocking reactive threads outside the single outermost adapter bridge |
-| `ObservabilityContractTest` | Verifies every emitted consumer metric uses constants from `MetricNames` with only allowed low-cardinality tags (`consumer`, `broker`, `outcome`), and verifies `ConsumerOrchestrationService` emits **exactly 1 Canonical Log Line** per delivery attempt containing required fields and excluding raw payload |
-| `OtelContextPropagationTest` | Verifies W3C trace context propagates intact across the reactive processing chain |
+| **Hexagonal & Broker Isolation** | Layer dependency direction; no `adapter.in` -> `adapter.out`; bans all framework and broker SDK imports (Kafka, RabbitMQ, SQS, Pub/Sub) from `domain` and `application` |
+| **Business Logic Conventions** | Every `MessageProcessor` implementation resides in `application`; `MessageProcessor` implementations must not instantiate loggers directly; `MessageProcessor` implementations (any `application` code outside orchestration/logging) must not call `MessageEnvelope.attributes()`; `domain/model` types are immutable |
+| **Observability Contract** | Verifies every emitted consumer metric uses constants from `MetricNames` with only allowed low-cardinality tags (`consumer`, `broker`, `outcome`), and verifies `ConsumerOrchestrationService` emits **exactly 1 Canonical Log Line** per delivery attempt containing required fields and excluding raw payload |
+| **Trace Propagation** | Verifies W3C `traceparent` context propagates intact from adapter edge into `MessageProcessor` |
+| **Stack-Specific Runtime Guards** *(optional per stack)* | E.g., BlockHound when using reactive JVM runtimes; `-race` detector in Go; strict type checking in TypeScript |
 
-### 6.3 Thin Copy-from-Sample Scaffolding (`scripts/new-consumer.sh`)
+### 7.3 Thin Copy-from-Sample Scaffolding (`scripts/new-consumer.sh`)
 
-To eliminate agent hallucination when creating a new consumer slice **without** incurring the maintenance burden of separate template files (template drift):
+To eliminate agent hallucination when creating a new consumer slice **without** incurring template-drift maintenance:
 
-- `scripts/new-consumer.sh <kebab-case-name>` copies and renames the living `sample/` slice (`SamplePayload`, `SampleMessageProcessor`, `SampleKafkaListenerAdapter`, and their corresponding unit test + fixture skeletons) into `application/<feature>/` and `adapter/in/<broker>/`, printing the exact remaining wiring steps in `config/` and `application.yml`.
-- Because `sample/` is compiled and tested in CI on every commit, the generator source can never drift out of sync with the real architecture.
-- A JUnit smoke test (`NewConsumerScriptTest`) invokes `scripts/new-consumer.sh` against a temporary workspace copy during `./mvnw test` and verifies all expected files are generated with valid package/class names and zero leftover `Sample` references.
+- `scripts/new-consumer.sh <kebab-case-name>` copies and renames the living `sample/` slice (`SamplePayload`, `SampleMessageProcessor`, `Sample<Broker>ListenerAdapter`, and their unit test + fixture skeletons) into `application/<feature>/` and `adapter/in/<broker>/`, printing the remaining wiring steps in `config/` and configuration files.
+- Because `sample/` is compiled and tested in CI on every commit, the generator source cannot drift out of sync with the real architecture.
+- An automated smoke test (`NewConsumerScriptTest` or equivalent in other stacks) invokes `scripts/new-consumer.sh` against a temporary workspace copy during the standard test run and verifies all expected files are generated with valid names and zero leftover `Sample` references.
 
 ---
 
-## 7. Spring Boot Reference Sample Refactoring Scope
+## 8. Reference Sample Implementation Scope (Current Java / Spring Boot Repo)
 
-In `template-spring-batch-consumer-reactive`, the implementation plan will execute these focused changes:
+The current repository (`template-spring-batch-consumer-reactive`, planned rename: `template-batch-consumer`) will be refactored as the **first reference implementation** of this blueprint (retaining its existing Java 21 / Spring Boot / Reactive runtime as a stack-specific choice):
 
 1. **Broker-neutral `MessageEnvelope<T>`**: Replace `(consumerId, topic, partition, offset, key, payload)` with `(messageId, consumerId, source, routingKey, headers, attributes, receivedAt, payload)` with immutable defensive copies for `headers` and `attributes`.
 2. **Broker-neutral metrics & Canonical Log Line**:
    - Rename `MetricNames.MESSAGES_DLT` -> `MetricNames.MESSAGES_DEAD_LETTER` (`consumer.messages.dead_letter`) and add `MetricNames.TAG_BROKER` (`broker`).
-   - Update `ConsumerOrchestrationService` to accept `brokerName`, tag metrics with `broker`, and emit **1 structured Canonical Log Line** per delivery attempt (at `INFO` / `WARN` / `ERROR` based on outcome, without raw payload).
+   - Update `ConsumerOrchestrationService` to accept `brokerName`, tag metrics with `broker`, and emit **1 structured Canonical Log Line** per delivery attempt (`INFO` / `WARN` / `ERROR`, excluding raw payload).
    - Update `KafkaConsumerConfig` to tag `retried` and `dead_letter` metrics with `broker="kafka"`.
-3. **Update Kafka sample adapter**: Update `SampleKafkaListenerAdapter` to construct the new broker-neutral `MessageEnvelope<SamplePayload>` (populating `messageId`, `source`, `routingKey`, `headers`, `attributes` with `kafka.partition`/`kafka.offset`, and `receivedAt`).
+3. **Update Kafka sample adapter**: Update `SampleKafkaListenerAdapter` to construct the broker-neutral `MessageEnvelope<SamplePayload>` (populating `messageId`, `source`, `routingKey`, `headers`, `attributes` with `kafka.partition`/`kafka.offset`, and `receivedAt`).
 4. **Add Computational Guardrails**:
    - Expand `HexagonalArchitectureTest` to ban RabbitMQ (`com.rabbitmq..`, `org.springframework.amqp..`) and AWS SQS (`software.amazon.awssdk..`, `io.awspring..`) from `domain`/`application`.
    - Add `BusinessLogicConventionsTest` and `ObservabilityContractTest`.
+   - Keep `BlockHoundGuardTest` (stack-specific reactive guard) and `OtelContextPropagationTest` green.
 5. **Add Agent Guidelines & Scaffolding**:
    - Add `AGENTS.md`, `docs/agent-guides/add-business-logic.md`, `docs/agent-guides/swap-broker-adapter.md`.
-   - Add `scripts/new-consumer.sh` + smoke verification.
-   - Update `README.md` and `CLAUDE.md` to reflect the broker-agnostic blueprint, Canonical Log Lines, new metric names, and agent playbooks.
-6. **Verify end-to-end**: Run full `./mvnw test` (unit, ArchUnit, BlockHound, observability contract, OTel propagation, Testcontainers Kafka integration) and ensure all checks pass.
+   - Add `scripts/new-consumer.sh` + `NewConsumerScriptTest`.
+   - Update `README.md` and `CLAUDE.md` to position this repo as the Spring Boot reference implementation of the `template-batch-consumer` blueprint.
+6. **Verify end-to-end**: Run full `./mvnw test` (unit, ArchUnit, BlockHound, observability contract, OTel propagation, script smoke test, Testcontainers Kafka integration) and confirm all checks pass.
 
 ---
 
-## 8. Decision Log & Future Considerations
+## 9. Decision Log & Future Considerations
 
-1. **Approach 1 (Single-Module Hexagonal + Broker-Neutral Envelope) over Approach 2 (Multi-Module SPI)**:
-   - Chosen because 1 service = 1 broker does not justify multi-module build boilerplate, and single-module Hexagonal with automated fitness tests ports cleanly across Java, Go, TypeScript, and Python.
-2. **Future Consideration — Approach 3 (Framework / Sidecar Abstraction such as Spring Cloud Stream or Dapr)**:
+1. **Language- & Runtime-Agnostic Blueprint First**:
+   - Keeping Spring Boot / Reactor strictly inside Section 8 (Reference Sample) ensures future stacks (Quarkus, Go, TypeScript, Python) can adopt the exact same naming, Hexagonal boundaries, observability contract, and agent playbooks without inheriting JVM- or Reactor-specific concepts.
+2. **Approach 1 (Single-Module Hexagonal + Broker-Neutral Envelope) over Approach 2 (Multi-Module SPI)**:
+   - Chosen because 1 service = 1 broker does not justify multi-module build boilerplate, and single-module Hexagonal with automated fitness tests ports cleanly across languages.
+3. **Future Consideration — Approach 3 (Framework / Sidecar Abstraction such as Spring Cloud Stream or Dapr)**:
    - Deferred for now because it couples the blueprint to a specific runtime/sidecar and obscures broker-native retry/DLQ/backpressure tuning in production.
    - **Revisit trigger**: If the organization standardizes on a unified sidecar mesh (e.g., Dapr across Kubernetes clusters) or needs runtime broker switching across dozens of polyglot services without writing per-broker adapters.
-3. **Thin Copy-from-Sample Script over Dedicated NestJS-Style CLI**:
-   - Chosen to capture the low-hallucination benefit of single-command scaffolding while avoiding template drift and AST-maintenance overhead.
+4. **Thin Copy-from-Sample Script over Dedicated NestJS-Style CLI**:
+   - Chosen to capture the low-hallucination benefit of single-command scaffolding while avoiding template drift and AST-maintenance overhead across multiple languages.
    - **Revisit trigger**: If a dedicated platform team maintains >10 consumer templates/month across multiple teams and needs automated AST wiring into config files.
-4. **Core Classifies, Broker Adapter Executes Retry/DLQ**:
+5. **Core Classifies, Broker Adapter Executes Retry/DLQ**:
    - Avoids fighting broker-native durability guarantees (SQS visibility timeout/redrive, RabbitMQ DLX, Kafka `DefaultErrorHandler`) and prevents in-memory retry loss on pod restarts.
-5. **Canonical Log Lines over Multi-Line Lifecycle Logging**:
+6. **Canonical Log Lines over Multi-Line Lifecycle Logging**:
    - Reduces log storage volume and eliminates noise in high-throughput production consumers while enabling single-query aggregation and incident discovery.
