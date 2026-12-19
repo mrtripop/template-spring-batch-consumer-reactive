@@ -6,8 +6,36 @@ readonly FEATURE_PATTERN='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwx
 readonly BASE_MAIN="src/main/java/com/template/batchconsumer"
 readonly BASE_TEST="src/test/java/com/template/batchconsumer"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+SCRIPT_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DEFAULT_ROOT="$(CDPATH="" cd -- "${SCRIPT_DIR}/.." && pwd)"
+
+staging_dir=""
+committed=false
+created_files=()
+created_dirs=()
+
+cleanup() {
+    local exit_status=$?
+    if [[ "$committed" == false ]]; then
+        local path idx
+        if [[ ${#created_files[@]} -gt 0 ]]; then
+            for path in "${created_files[@]}"; do
+                rm -f -- "$path" || true
+            done
+        fi
+        # Remove newly created directories deepest-first so pre-existing directories stay intact.
+        if [[ ${#created_dirs[@]} -gt 0 ]]; then
+            for (( idx=${#created_dirs[@]}-1; idx>=0; idx-- )); do
+                rmdir -- "${created_dirs[$idx]}" 2>/dev/null || true
+            done
+        fi
+    fi
+    if [[ -n "$staging_dir" && -d "$staging_dir" ]]; then
+        rm -rf -- "$staging_dir" || true
+    fi
+    return "$exit_status"
+}
+trap cleanup EXIT
 
 print_error() {
     printf 'ERROR: %s\n' "$1" >&2
@@ -53,28 +81,91 @@ to_camel_case() {
 
 strip_sample_consumer_properties() {
     awk '
-        function count_char(str, ch,    n, i) {
-            n = 0
-            for (i = 1; i <= length(str); i++) {
-                if (substr(str, i, 1) == ch) {
-                    n++
+        BEGIN {
+            squote = sprintf("%c", 39)
+            skip = 0
+            depth = 0
+            saw_open = 0
+            last_opened = 0
+            in_block_comment = 0
+            removed_import = 0
+            removed_method = 0
+            saw_method = 0
+            pending_blank = 0
+        }
+        function scan_braces(line,    len, i, ch, next_ch, delta, in_string, in_char, opened) {
+            len = length(line)
+            delta = 0
+            opened = 0
+            in_string = 0
+            in_char = 0
+            for (i = 1; i <= len; i++) {
+                ch = substr(line, i, 1)
+                next_ch = (i < len) ? substr(line, i + 1, 1) : ""
+                if (in_block_comment) {
+                    if (ch == "*" && next_ch == "/") {
+                        in_block_comment = 0
+                        i++
+                    }
+                } else if (in_string) {
+                    if (ch == "\\") {
+                        i++
+                    } else if (ch == "\"") {
+                        in_string = 0
+                    }
+                } else if (in_char) {
+                    if (ch == "\\") {
+                        i++
+                    } else if (ch == squote) {
+                        in_char = 0
+                    }
+                } else {
+                    if (ch == "/" && next_ch == "/") {
+                        break
+                    } else if (ch == "/" && next_ch == "*") {
+                        in_block_comment = 1
+                        i++
+                    } else if (ch == "\"") {
+                        in_string = 1
+                    } else if (ch == squote) {
+                        in_char = 1
+                    } else if (ch == "{") {
+                        delta++
+                        opened = 1
+                    } else if (ch == "}") {
+                        delta--
+                    }
                 }
             }
-            return n
+            last_opened = opened
+            return delta
         }
-        /^[[:space:]]*import com\.template\.batchconsumer\.config\.SampleConsumerProperties;/ { next }
-        !skip && /^[[:space:]]*public static SampleConsumerProperties consumerProperties\(/ {
+        /^[[:space:]]*import[[:space:]]+com\.template\.batchconsumer\.config\.SampleConsumerProperties;[[:space:]]*$/ {
+            if (!in_block_comment) {
+                removed_import++
+                next
+            }
+        }
+        !skip && !in_block_comment && $0 ~ /consumerProperties[[:space:]]*\(/ {
+            saw_method = 1
+        }
+        !skip && !in_block_comment && /^[[:space:]]*((public|protected|private)[[:space:]]+)?static[[:space:]]+SampleConsumerProperties[[:space:]]+consumerProperties[[:space:]]*\(/ {
             skip = 1
-            depth = count_char($0, "{") - count_char($0, "}")
+            removed_method++
+            depth = scan_braces($0)
+            saw_open = last_opened
             pending_blank = 0
-            if (depth <= 0 && $0 ~ /}/) {
+            if (saw_open && depth <= 0) {
                 skip = 0
             }
             next
         }
         skip {
-            depth += count_char($0, "{") - count_char($0, "}")
-            if (depth <= 0) {
+            depth += scan_braces($0)
+            if (last_opened) {
+                saw_open = 1
+            }
+            if (saw_open && depth <= 0) {
                 skip = 0
             }
             next
@@ -84,11 +175,26 @@ strip_sample_consumer_properties() {
             next
         }
         {
+            scan_braces($0)
             while (pending_blank > 0) {
                 print ""
                 pending_blank--
             }
             print
+        }
+        END {
+            if (skip != 0) {
+                print "ERROR: Unclosed consumerProperties() method while stripping SampleFixture.java." > "/dev/stderr"
+                exit 1
+            }
+            if (removed_import != removed_method) {
+                print "ERROR: Mismatched SampleConsumerProperties import/method count (" removed_import " vs " removed_method ") in SampleFixture.java." > "/dev/stderr"
+                exit 1
+            }
+            if (saw_method && removed_method != 1) {
+                print "ERROR: Expected exactly 1 consumerProperties() method to strip in SampleFixture.java, found " removed_method "." > "/dev/stderr"
+                exit 1
+            }
         }
     '
 }
@@ -163,7 +269,28 @@ if [[ ! -d "$root_dir" ]]; then
     exit 1
 fi
 
-root_dir="$(cd "$root_dir" && pwd)"
+ensure_parent_dirs() {
+    local rel_dir="$1"
+    local missing_dirs=()
+    local current="$rel_dir"
+    local idx
+    while [[ "$current" != "." && "$current" != "/" ]]; do
+        if [[ ! -d "${root_dir}/${current}" ]]; then
+            missing_dirs+=("${root_dir}/${current}")
+        else
+            break
+        fi
+        current="$(dirname -- "$current")"
+    done
+    if [[ ${#missing_dirs[@]} -gt 0 ]]; then
+        for (( idx=${#missing_dirs[@]}-1; idx>=0; idx-- )); do
+            mkdir -- "${missing_dirs[$idx]}"
+            created_dirs+=("${missing_dirs[$idx]}")
+        done
+    fi
+}
+
+root_dir="$(CDPATH="" cd -- "$root_dir" && pwd)"
 
 pkg_name="${feature//-/}"
 pascal_name="$(to_pascal_case "$feature")"
@@ -207,10 +334,31 @@ if [[ ${#missing_sources[@]} -gt 0 ]]; then
 fi
 
 existing_destinations=()
+blocked_parents=()
 for rel_path in "${dst_rel_paths[@]}"; do
-    if [[ -e "${root_dir}/${rel_path}" ]]; then
+    dst_path="${root_dir}/${rel_path}"
+    if [[ -e "$dst_path" || -L "$dst_path" ]]; then
         existing_destinations+=("${rel_path}")
     fi
+    ancestor_rel="$(dirname -- "$rel_path")"
+    while [[ "$ancestor_rel" != "." && "$ancestor_rel" != "/" ]]; do
+        ancestor_path="${root_dir}/${ancestor_rel}"
+        if [[ ( -e "$ancestor_path" || -L "$ancestor_path" ) && ! -d "$ancestor_path" ]]; then
+            already_recorded=false
+            if [[ ${#blocked_parents[@]} -gt 0 ]]; then
+                for recorded in "${blocked_parents[@]}"; do
+                    if [[ "$recorded" == "$ancestor_rel" ]]; then
+                        already_recorded=true
+                        break
+                    fi
+                done
+            fi
+            if [[ "$already_recorded" == false ]]; then
+                blocked_parents+=("${ancestor_rel}")
+            fi
+        fi
+        ancestor_rel="$(dirname -- "$ancestor_rel")"
+    done
 done
 
 if [[ ${#existing_destinations[@]} -gt 0 ]]; then
@@ -221,16 +369,52 @@ if [[ ${#existing_destinations[@]} -gt 0 ]]; then
     exit 1
 fi
 
+if [[ ${#blocked_parents[@]} -gt 0 ]]; then
+    print_error "Destination parent path is not a directory:"
+    for rel_path in "${blocked_parents[@]}"; do
+        printf '  - %s\n' "${rel_path}" >&2
+    done
+    exit 1
+fi
+
+# Stage and verify all outputs before touching root_dir so transform errors leave no partial state.
+tmpdir_base="${TMPDIR:-/tmp}"
+staging_dir="$(mktemp -d "${tmpdir_base%/}/scaffold-consumer.XXXXXX")"
+
+readonly FIXTURE_SRC_REL="${BASE_TEST}/fixture/SampleFixture.java"
+readonly FIXTURE_DST_REL="${BASE_TEST}/fixture/${pascal_name}Fixture.java"
+
 for i in "${!src_rel_paths[@]}"; do
     src_path="${root_dir}/${src_rel_paths[$i]}"
-    dst_path="${root_dir}/${dst_rel_paths[$i]}"
-    mkdir -p "$(dirname "$dst_path")"
-    if [[ "${src_rel_paths[$i]}" == "${BASE_TEST}/fixture/SampleFixture.java" ]]; then
-        strip_sample_consumer_properties < "$src_path" | apply_replacements > "$dst_path"
+    staged_path="${staging_dir}/${dst_rel_paths[$i]}"
+    mkdir -p -- "$(dirname -- "$staged_path")"
+    if [[ "${src_rel_paths[$i]}" == "$FIXTURE_SRC_REL" ]]; then
+        strip_sample_consumer_properties < "$src_path" | apply_replacements > "$staged_path"
     else
-        apply_replacements < "$src_path" > "$dst_path"
+        apply_replacements < "$src_path" > "$staged_path"
     fi
 done
+
+if grep -q 'SampleConsumerProperties' "${staging_dir}/${FIXTURE_DST_REL}"; then
+    print_error "Staged fixture still contains SampleConsumerProperties: ${FIXTURE_DST_REL}"
+    exit 1
+fi
+
+for rel_path in "${dst_rel_paths[@]}"; do
+    if grep -q 'scripts/scaffold-consumer\.sh' "${staging_dir}/${rel_path}"; then
+        print_error "Staged file still references scripts/scaffold-consumer.sh: ${rel_path}"
+        exit 1
+    fi
+done
+
+for rel_path in "${dst_rel_paths[@]}"; do
+    staged_path="${staging_dir}/${rel_path}"
+    dst_path="${root_dir}/${rel_path}"
+    ensure_parent_dirs "$(dirname -- "$rel_path")"
+    created_files+=("$dst_path")
+    cp -- "$staged_path" "$dst_path"
+done
+committed=true
 
 printf 'Scaffolded consumer slice for "%s":\n' "${feature}"
 for rel_path in "${dst_rel_paths[@]}"; do

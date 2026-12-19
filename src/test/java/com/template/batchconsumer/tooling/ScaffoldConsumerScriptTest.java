@@ -60,7 +60,11 @@ class ScaffoldConsumerScriptTest {
     }
 
     private Path copySourcesToTempWorkspace() throws IOException {
-        Path workspace = tempDir.resolve("workspace");
+        return copySourcesToTempWorkspace("workspace");
+    }
+
+    private Path copySourcesToTempWorkspace(String directoryName) throws IOException {
+        Path workspace = tempDir.resolve(directoryName);
         Path targetSrc = workspace.resolve(SOURCE_ROOT);
         try (Stream<Path> paths = Files.walk(SOURCE_ROOT)) {
             for (Path source : paths.toList()) {
@@ -73,6 +77,14 @@ class ScaffoldConsumerScriptTest {
             }
         }
         return workspace;
+    }
+
+    private void assertNoGeneratedFilesOrNewDirectories(Path workspace) {
+        assertThat(generatedPayloadPath(workspace).getParent()).doesNotExist();
+        assertThat(generatedListenerPath(workspace)).doesNotExist();
+        assertThat(generatedProcessorTestPath(workspace).getParent()).doesNotExist();
+        assertThat(generatedListenerTestPath(workspace)).doesNotExist();
+        assertThat(generatedFixturePath(workspace)).doesNotExist();
     }
 
     private ScriptResult runScript(String... args) throws IOException, InterruptedException {
@@ -237,6 +249,23 @@ class ScaffoldConsumerScriptTest {
                     .contains("application.yml")
                     .contains("./mvnw test");
         }
+
+        @Test
+        @DisplayName("succeeds when the --root path contains spaces")
+        void supportsRootDirectoryWithSpaces() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace("workspace with spaces");
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stderr()).isEmpty();
+            for (Path generatedFile : allGeneratedPaths(workspace)) {
+                assertThat(generatedFile).isRegularFile();
+            }
+        }
     }
 
     @Nested
@@ -360,6 +389,154 @@ class ScaffoldConsumerScriptTest {
             assertThat(generatedListenerPath(workspace)).doesNotExist();
             assertThat(generatedProcessorTestPath(workspace).getParent()).doesNotExist();
             assertThat(generatedListenerTestPath(workspace)).doesNotExist();
+        }
+
+        @Test
+        @DisplayName("leaves no partial files or directories when a destination parent path is a regular file")
+        void abortsCleanlyWhenDestinationParentIsAFile() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace();
+            Path blockingParent = generatedProcessorTestPath(workspace).getParent();
+            String sentinelContent = "not a directory\n";
+            Files.writeString(blockingParent, sentinelContent, StandardCharsets.UTF_8);
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isNotZero();
+            assertThat(result.stdout()).isEmpty();
+            assertThat(result.stderr()).contains(workspace.relativize(blockingParent).toString());
+            assertThat(Files.readString(blockingParent, StandardCharsets.UTF_8)).isEqualTo(sentinelContent);
+            assertThat(generatedPayloadPath(workspace).getParent()).doesNotExist();
+            assertThat(generatedListenerPath(workspace)).doesNotExist();
+            assertThat(generatedListenerTestPath(workspace)).doesNotExist();
+            assertThat(generatedFixturePath(workspace)).doesNotExist();
+        }
+
+        @Test
+        @DisplayName("refuses to overwrite a dangling symlink at a destination path")
+        void refusesToOverwriteDanglingSymlink() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace();
+            Path payloadPath = generatedPayloadPath(workspace);
+            Files.createDirectories(payloadPath.getParent());
+            Path missingTarget = tempDir.resolve("missing-target.java");
+            Files.createSymbolicLink(payloadPath, missingTarget);
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isNotZero();
+            assertThat(result.stdout()).isEmpty();
+            assertThat(result.stderr()).contains(workspace.relativize(payloadPath).toString());
+            assertThat(Files.isSymbolicLink(payloadPath)).isTrue();
+            assertThat(generatedProcessorPath(workspace)).doesNotExist();
+            assertThat(generatedListenerPath(workspace)).doesNotExist();
+            assertThat(generatedProcessorTestPath(workspace).getParent()).doesNotExist();
+            assertThat(generatedListenerTestPath(workspace)).doesNotExist();
+            assertThat(generatedFixturePath(workspace)).doesNotExist();
+        }
+    }
+
+    @Nested
+    @DisplayName("fixture stripping")
+    class FixtureStripping {
+
+        private static final String SAMPLE_FIXTURE_REL = TEST_BASE + "/fixture/SampleFixture.java";
+        private static final String PUBLIC_METHOD_SIGNATURE =
+                "public static SampleConsumerProperties consumerProperties() {";
+
+        private void mutateSampleFixture(Path workspace, String target, String replacement) throws IOException {
+            Path fixturePath = workspace.resolve(SAMPLE_FIXTURE_REL);
+            String original = Files.readString(fixturePath, StandardCharsets.UTF_8);
+            assertThat(original).contains(target);
+            Files.writeString(fixturePath, original.replace(target, replacement), StandardCharsets.UTF_8);
+        }
+
+        @Test
+        @DisplayName("strips a package-private consumerProperties method cleanly")
+        void stripsPackagePrivateConsumerPropertiesMethod() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace();
+            mutateSampleFixture(
+                    workspace,
+                    PUBLIC_METHOD_SIGNATURE,
+                    "static SampleConsumerProperties consumerProperties() {");
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isZero();
+            String generatedFixture = Files.readString(generatedFixturePath(workspace), StandardCharsets.UTF_8);
+            assertThat(generatedFixture)
+                    .doesNotContain("SampleConsumerProperties")
+                    .doesNotContain("consumerProperties()");
+            assertThat(generatedFixture.stripTrailing()).endsWith("}");
+        }
+
+        @Test
+        @DisplayName("ignores an unclosed brace inside a trailing line comment on the signature line")
+        void ignoresBraceInTrailingLineCommentOnSignatureLine() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace();
+            mutateSampleFixture(
+                    workspace,
+                    PUBLIC_METHOD_SIGNATURE,
+                    PUBLIC_METHOD_SIGNATURE + " // unclosed {");
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isZero();
+            String generatedFixture = Files.readString(generatedFixturePath(workspace), StandardCharsets.UTF_8);
+            assertThat(generatedFixture)
+                    .doesNotContain("SampleConsumerProperties")
+                    .doesNotContain("consumerProperties()");
+            assertThat(generatedFixture.stripTrailing()).endsWith("}");
+        }
+
+        @Test
+        @DisplayName("fails with no partial output when consumerProperties has an unclosed brace")
+        void failsWithoutPartialOutputWhenConsumerPropertiesIsUnclosed() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace();
+            mutateSampleFixture(
+                    workspace,
+                    PUBLIC_METHOD_SIGNATURE,
+                    "public static SampleConsumerProperties consumerProperties() // unclosed {");
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isNotZero();
+            assertThat(result.stdout()).isEmpty();
+            assertThat(result.stderr()).contains("consumerProperties()");
+            assertNoGeneratedFilesOrNewDirectories(workspace);
+        }
+
+        @Test
+        @DisplayName("fails with no partial output when the import remains after the method is renamed")
+        void failsWithoutPartialOutputWhenMethodSignatureChanges() throws IOException, InterruptedException {
+            // Arrange
+            Path workspace = copySourcesToTempWorkspace();
+            mutateSampleFixture(
+                    workspace,
+                    PUBLIC_METHOD_SIGNATURE,
+                    "public static SampleConsumerProperties buildProperties() {");
+
+            // Act
+            ScriptResult result = runScript(FEATURE_NAME, ROOT_FLAG, workspace.toString());
+
+            // Assert
+            assertThat(result.exitCode()).isNotZero();
+            assertThat(result.stdout()).isEmpty();
+            assertThat(result.stderr()).contains("SampleConsumerProperties");
+            assertNoGeneratedFilesOrNewDirectories(workspace);
         }
     }
 }
