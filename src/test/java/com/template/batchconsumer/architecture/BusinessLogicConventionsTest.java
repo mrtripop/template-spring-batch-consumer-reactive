@@ -19,8 +19,12 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
+import static com.tngtech.archunit.core.domain.AccessTarget.Predicates.declaredIn;
+import static com.tngtech.archunit.core.domain.JavaAccess.Predicates.target;
+import static com.tngtech.archunit.core.domain.properties.HasName.Predicates.name;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 @DisplayName("Business logic conventions")
 class BusinessLogicConventionsTest {
@@ -29,6 +33,7 @@ class BusinessLogicConventionsTest {
     private static final String APPLICATION_SERVICE_PACKAGE = HexagonalArchitectureTest.APPLICATION_PACKAGE + ".service..";
     private static final String APPLICATION_LOGGING_PACKAGE = HexagonalArchitectureTest.APPLICATION_PACKAGE + ".logging..";
     private static final String DOMAIN_MODEL_PACKAGE = HexagonalArchitectureTest.DOMAIN_PACKAGE + ".model..";
+    private static final String ATTRIBUTES_METHOD = "attributes";
 
     private final JavaClasses classes = new ClassFileImporter()
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
@@ -74,17 +79,20 @@ class BusinessLogicConventionsTest {
     class BrokerNeutrality {
 
         @Test
-        @DisplayName("application classes outside service and logging never call MessageEnvelope.attributes()")
+        @DisplayName("application classes outside service and logging never access MessageEnvelope.attributes()")
         void applicationOutsideServiceAndLoggingDoesNotReadBrokerAttributes() {
-            // Arrange & Act
+            // Arrange
+            assertThatCode(() -> MessageEnvelope.class.getDeclaredMethod(ATTRIBUTES_METHOD))
+                    .doesNotThrowAnyException();
             ArchRule rule = noClasses()
                     .that().resideInAPackage(APPLICATION_PACKAGE_TREE)
                     .and().resideOutsideOfPackages(APPLICATION_SERVICE_PACKAGE, APPLICATION_LOGGING_PACKAGE)
-                    .should().callMethod(MessageEnvelope.class, "attributes")
+                    .should().accessTargetWhere(
+                            target(declaredIn(MessageEnvelope.class).and(name(ATTRIBUTES_METHOD))))
                     .because("envelope attributes carry broker-specific metadata and must stay out of business logic")
                     .allowEmptyShould(false);
 
-            // Assert
+            // Act & Assert
             rule.check(classes);
         }
     }
@@ -108,10 +116,10 @@ class BusinessLogicConventionsTest {
         }
 
         private static ArchCondition<JavaClass> beImmutable() {
-            return new ArchCondition<>("be immutable (record, enum, or only final non-static fields)") {
+            return new ArchCondition<>("be immutable (record or only final non-static fields)") {
                 @Override
                 public void check(JavaClass item, ConditionEvents events) {
-                    if (item.isRecord() || item.isEnum() || item.isInterface()) {
+                    if (item.isRecord()) {
                         return;
                     }
                     List<String> mutableFields = item.getFields().stream()
