@@ -1,13 +1,19 @@
+server:
+  shutdown: graceful
+
 spring:
   application:
-    name: template-batch-consumer-reactive
+    name: template-batch-consumer
+  lifecycle:
+    timeout-per-shutdown-phase: 25s
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
 
 consumer:
   sample:
     id: sample-consumer
-    topic: sample-events
+    broker: kafka
+    source: sample-events
     concurrency: 3
     block-timeout-ms: 30000
     auto-offset-reset: earliest

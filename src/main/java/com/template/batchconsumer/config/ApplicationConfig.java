@@ -28,7 +28,11 @@ public class ApplicationConfig {
             MeterRegistry meterRegistry,
             ConsumerLifecycleControlPort consumerLifecycleControlPort) {
         return new ConsumerOrchestrationService<>(
-                properties.id(), "kafka", new SampleMessageProcessor(), meterRegistry, consumerLifecycleControlPort);
+                properties.id(),
+                properties.broker(),
+                new SampleMessageProcessor(),
+                meterRegistry,
+                consumerLifecycleControlPort);
     }
 
     // @Primary breaks a real ambiguity: ConsumerOrchestrationService implements both use-case

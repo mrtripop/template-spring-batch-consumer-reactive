@@ -3,6 +3,7 @@ package com.template.batchconsumer.observability;
 import com.template.batchconsumer.application.port.in.MessageProcessor;
 import com.template.batchconsumer.domain.model.MessageEnvelope;
 import com.template.batchconsumer.domain.model.ProcessingOutcome;
+import com.template.batchconsumer.fixture.SampleFixture;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.Tracer;
@@ -58,6 +59,8 @@ class OtelContextPropagationTest {
         contextPropagationOperator.resetOnEachOperator();
     }
 
+    private static final String CHILD_SPAN_NAME = "downstream-call";
+
     /**
      * Stand-in for a real MessageProcessor that makes an instrumented downstream call —
      * creates a child span from inside the reactive body, on whatever thread Reactor
@@ -67,7 +70,7 @@ class OtelContextPropagationTest {
         @Override
         public Mono<ProcessingOutcome> process(MessageEnvelope<String> envelope) {
             return Mono.fromCallable(() -> {
-                        Span childSpan = tracer.spanBuilder("downstream-call").startSpan();
+                        Span childSpan = tracer.spanBuilder(CHILD_SPAN_NAME).startSpan();
                         childSpan.end();
                         return ProcessingOutcome.SUCCESS;
                     })
@@ -81,10 +84,18 @@ class OtelContextPropagationTest {
         // Arrange
         spanExporter.reset();
         MessageProcessor<String> processor = new SpanCreatingProcessor();
+        String consumerSpanName = SampleFixture.SOURCE + " process";
         MessageEnvelope<String> envelope = new MessageEnvelope<>(
-                "sample-events-0-0", "sample-consumer", "sample-events", "key", Map.of(), Map.of(), Instant.EPOCH, "payload");
+                SampleFixture.SOURCE + "-0-0",
+                SampleFixture.CONSUMER_ID,
+                SampleFixture.SOURCE,
+                "key",
+                Map.of(),
+                Map.of(),
+                Instant.EPOCH,
+                "payload");
 
-        Span consumerSpan = tracer.spanBuilder("sample-events process")
+        Span consumerSpan = tracer.spanBuilder(consumerSpanName)
                 .setSpanKind(SpanKind.CONSUMER)
                 .startSpan();
 
@@ -99,11 +110,11 @@ class OtelContextPropagationTest {
         // Assert
         List<SpanData> spans = spanExporter.getFinishedSpanItems();
         SpanData consumerSpanData = spans.stream()
-                .filter(s -> s.getName().equals("sample-events process"))
+                .filter(s -> s.getName().equals(consumerSpanName))
                 .findFirst()
                 .orElseThrow();
         SpanData childSpanData = spans.stream()
-                .filter(s -> s.getName().equals("downstream-call"))
+                .filter(s -> s.getName().equals(CHILD_SPAN_NAME))
                 .findFirst()
                 .orElseThrow();
 

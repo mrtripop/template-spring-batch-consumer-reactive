@@ -46,7 +46,7 @@ public final class SampleFixture {
 
     public static SampleConsumerProperties consumerProperties() {
         return new SampleConsumerProperties(
-                CONSUMER_ID, TOPIC, 3, BLOCK_TIMEOUT_MS, "earliest",
+                CONSUMER_ID, BROKER, SOURCE, 3, BLOCK_TIMEOUT_MS, "earliest",
                 new SampleConsumerProperties.Retry(3, 1000L, 2.0, 10000L));
     }
 }
