@@ -31,7 +31,7 @@ The existing repository (`template-spring-batch-consumer-reactive`, planned to b
 | Tracing | OpenTelemetry W3C `traceparent` propagation; 1:1 parent-child for single-message; **OTel Span Links** for batch/ETL |
 | Logging | **Canonical Log Lines** — exactly 1 wide structured JSON log line per message attempt at completion; zero raw payload / PII |
 | Operational control | Standard lifecycle ops (`START`, `STOP`, `PAUSE`, `RESUME`, `STATUS`) via `ConsumerLifecycleUseCase` + `ConsumerLifecycleControlPort` |
-| Secrets management | Zero committed secrets; runtime injection via env vars / Secret Manager; header & payload redaction in logs; secret-scanning guardrail (`gitleaks`) |
+| Secrets management | Zero committed secrets; prefer short-lived auto-refreshing credentials (OIDC/STS, `OAUTHBEARER`, Vault dynamic leases, short-lived mTLS); runtime injection; log redaction; secret scanning (`gitleaks`) |
 | Agent guardrails | `AGENTS.md` + 2 playbooks + stack-native computational checks (architecture lint, observability contract tests, secret scanning) |
 | Scaffolding | **Living sample slice** + **sample-based scaffold script** (`./scripts/scaffold-consumer.sh`) with automated smoke test |
 
@@ -295,12 +295,13 @@ Every service exposes a consistent runtime lifecycle control surface backed by `
 
 ### 6.5 Secrets & Credential Management
 
-Consumer services routinely handle sensitive credentials (Kafka SASL/JAAS passwords, TLS keystores/truststores, RabbitMQ credentials, AWS IAM/SQS credentials, downstream API keys). Every repository following this blueprint enforces four rules:
+Consumer services routinely handle sensitive credentials (Kafka SASL/JAAS passwords, OAuth2/OIDC tokens, TLS keystores/truststores, RabbitMQ credentials, AWS IAM/SQS credentials, downstream API keys). Every repository following this blueprint enforces five rules:
 
 1. **Zero secrets in source control**: Never commit real credentials, tokens, certificates, or private keys in config files (`application.yml`, `.env`, Dockerfiles, test fixtures, or Git history). Commit only `.env.example` with non-secret placeholder keys; keep `.env` in `.gitignore`.
-2. **Runtime-only injection**: Inject secrets at deploy/runtime via environment variables, workload identity (e.g., AWS IAM Roles for Service Accounts / OIDC), or an external secret store mounted at runtime (HashiCorp Vault, AWS/GCP Secret Manager, Kubernetes External Secrets). Config files reference placeholders only (e.g., `${BROKER_PASSWORD:}`).
-3. **Log & telemetry redaction**: Canonical Log Lines, exception messages, and trace attributes must never include secret values, credential headers (`Authorization`, `X-Api-Key`, `Cookie`, `Set-Cookie`, `sasl.jaas.config`), or raw `payload`. Inbound adapters must avoid copying sensitive transport credentials into `MessageEnvelope.headers` or `attributes`.
-4. **Automated secret scanning & rotation readiness**: Run secret scanning (`gitleaks` or equivalent) in pre-commit / CI, and support secret rotation via externalized runtime config (restart/reload without rebuilding the image).
+2. **Prefer short-lived (ephemeral) credentials**: Prefer short-lived, auto-refreshing credentials over static long-lived passwords or API keys — e.g., workload identity / OIDC (AWS STS/IRSA for SQS), Kafka `OAUTHBEARER` short-lived tokens, Vault dynamic leased credentials, or short-lived mTLS certificates. Broker adapters and HTTP/DB clients MUST support seamless in-process credential refresh before lease expiry (without requiring a pod restart or dropping in-flight messages).
+3. **Runtime-only injection**: Inject bootstrap/fallback secrets at deploy/runtime via environment variables or an external secret store mounted at runtime (HashiCorp Vault, AWS/GCP Secret Manager, Kubernetes External Secrets). Config files reference placeholders only (e.g., `${BROKER_PASSWORD:}`).
+4. **Log & telemetry redaction**: Canonical Log Lines, exception messages, and trace attributes must never include secret values, credential headers (`Authorization`, `X-Api-Key`, `Cookie`, `Set-Cookie`, `sasl.jaas.config`), or raw `payload`. Inbound adapters must avoid copying sensitive transport credentials into `MessageEnvelope.headers` or `attributes`.
+5. **Automated secret scanning & rotation readiness**: Run secret scanning (`gitleaks` or equivalent) in pre-commit / CI, and support zero-rebuild rotation for any remaining static credentials.
 
 ---
 
