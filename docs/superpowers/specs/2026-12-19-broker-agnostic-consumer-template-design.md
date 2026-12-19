@@ -12,7 +12,7 @@ The blueprint standardizes five pillars:
 2. **Project structure & architectural boundaries** (Single-Module Hexagonal + automated fitness checks).
 3. **Broker-neutral interfaces & architecture** (single-message default, broker-native retry/DLQ, and an explicit extension seam for ETL / bulk-write workloads).
 4. **Production observability & operational control** (broker-neutral golden metrics, OpenTelemetry tracing + Span Links for batch/ETL, Canonical Log Lines, and runtime lifecycle ops).
-5. **AI-agent contribution workflow** (actionable playbooks for adding business logic and swapping brokers, enforced by computational guardrails and a thin copy-from-sample scaffolding script).
+5. **AI-agent contribution workflow** (actionable playbooks for adding business logic and swapping brokers, enforced by computational guardrails and a sample-based scaffolding script).
 
 The existing repository (`template-spring-batch-consumer-reactive`, planned to be renamed to `template-batch-consumer`) serves purely as **one concrete reference sample implementation** (Section 8) proving the blueprint end-to-end — never as a runtime constraint on the blueprint itself.
 
@@ -31,8 +31,9 @@ The existing repository (`template-spring-batch-consumer-reactive`, planned to b
 | Tracing | OpenTelemetry W3C `traceparent` propagation; 1:1 parent-child for single-message; **OTel Span Links** for batch/ETL |
 | Logging | **Canonical Log Lines** — exactly 1 wide structured JSON log line per message attempt at completion; zero raw payload / PII |
 | Operational control | Standard lifecycle ops (`START`, `STOP`, `PAUSE`, `RESUME`, `STATUS`) via `ConsumerLifecycleUseCase` + `ConsumerLifecycleControlPort` |
-| Agent guardrails | `AGENTS.md` + 2 playbooks + stack-native computational checks (architecture lint, observability contract tests) |
-| Scaffolding | **Living sample slice** + **thin copy-from-sample script** (`./scripts/new-consumer.sh`) with automated smoke test |
+| Secrets management | Zero committed secrets; runtime injection via env vars / Secret Manager; header & payload redaction in logs; secret-scanning guardrail (`gitleaks`) |
+| Agent guardrails | `AGENTS.md` + 2 playbooks + stack-native computational checks (architecture lint, observability contract tests, secret scanning) |
+| Scaffolding | **Living sample slice** + **sample-based scaffold script** (`./scripts/scaffold-consumer.sh`) with automated smoke test |
 
 ---
 
@@ -99,7 +100,7 @@ Every consumer repository following this blueprint uses the same single-module H
 <repo-root>/
 ├── AGENTS.md                        # Cross-agent entrypoint: invariants, repo map, links to playbooks
 ├── scripts/
-│   └── new-consumer.sh              # Thin copy-from-sample generator (zero template drift)
+│   └── scaffold-consumer.sh         # Sample-based scaffold script (zero template drift)
 ├── docs/
 │   ├── superpowers/specs/           # Blueprint & feature design specs
 │   └── agent-guides/
@@ -115,7 +116,7 @@ Every consumer repository following this blueprint uses the same single-module H
 │   │   │   └── out/                 # ConsumerLifecycleControlPort, domain outbound ports
 │   │   ├── service/                 # ConsumerOrchestrationService (metrics, canonical log, lifecycle)
 │   │   ├── metrics/                 # MetricNames (single source of truth)
-│   │   └── sample/                  # Disposable living example slice (source for new-consumer.sh)
+│   │   └── sample/                  # Disposable living example slice (source for scaffold-consumer.sh)
 │   ├── adapter/
 │   │   ├── in/
 │   │   │   ├── <broker>/            # e.g. kafka/, rabbitmq/, sqs/ — broker record -> MessageEnvelope
@@ -292,6 +293,15 @@ Every service exposes a consistent runtime lifecycle control surface backed by `
 - `POST /ops/consumers/{consumerId}/{START|STOP|PAUSE|RESUME}` — mutate consumer container state (`404` if unknown).
 - **Security boundary**: Management/ops endpoints must be isolated on a separate internal port and/or protected by authentication/authorization before production deployment.
 
+### 6.5 Secrets & Credential Management
+
+Consumer services routinely handle sensitive credentials (Kafka SASL/JAAS passwords, TLS keystores/truststores, RabbitMQ credentials, AWS IAM/SQS credentials, downstream API keys). Every repository following this blueprint enforces four rules:
+
+1. **Zero secrets in source control**: Never commit real credentials, tokens, certificates, or private keys in config files (`application.yml`, `.env`, Dockerfiles, test fixtures, or Git history). Commit only `.env.example` with non-secret placeholder keys; keep `.env` in `.gitignore`.
+2. **Runtime-only injection**: Inject secrets at deploy/runtime via environment variables, workload identity (e.g., AWS IAM Roles for Service Accounts / OIDC), or an external secret store mounted at runtime (HashiCorp Vault, AWS/GCP Secret Manager, Kubernetes External Secrets). Config files reference placeholders only (e.g., `${BROKER_PASSWORD:}`).
+3. **Log & telemetry redaction**: Canonical Log Lines, exception messages, and trace attributes must never include secret values, credential headers (`Authorization`, `X-Api-Key`, `Cookie`, `Set-Cookie`, `sasl.jaas.config`), or raw `payload`. Inbound adapters must avoid copying sensitive transport credentials into `MessageEnvelope.headers` or `attributes`.
+4. **Automated secret scanning & rotation readiness**: Run secret scanning (`gitleaks` or equivalent) in pre-commit / CI, and support secret rotation via externalized runtime config (restart/reload without rebuilding the image).
+
 ---
 
 ## 7. AI Agent Guidelines, Computational Guardrails & Scaffolding
@@ -300,7 +310,7 @@ Every service exposes a consistent runtime lifecycle control surface backed by `
 
 1. **`AGENTS.md`** (root entrypoint): Concise repository map, naming conventions, non-negotiable architectural invariants, single verification command, and links to the two playbooks.
 2. **`docs/agent-guides/add-business-logic.md`**: Step-by-step recipe for contributing a new consumer feature:
-   - Run `./scripts/new-consumer.sh <feature-name>` to scaffold files from the living `sample/` slice.
+   - Run `./scripts/scaffold-consumer.sh <feature-name>` to scaffold files from the living `sample/` slice.
    - Define immutable payload type and any outbound ports (`application/port/out/`).
    - Implement `MessageProcessor<Payload>` (follow the stack's concurrency rules; classify `Retryable` vs `NonRetryable`; no raw payload logging).
    - Wire dependencies in `config/` and bind inbound adapter.
@@ -325,15 +335,16 @@ Rules that can be checked mechanically MUST be enforced in CI using each stack's
 | **Business Logic Conventions** | Every `MessageProcessor` implementation resides in `application`; `MessageProcessor` implementations must not instantiate loggers directly; `MessageProcessor` implementations (any `application` code outside orchestration/logging) must not call `MessageEnvelope.attributes()`; `domain/model` types are immutable |
 | **Observability Contract** | Verifies every emitted consumer metric uses constants from `MetricNames` with only allowed low-cardinality tags (`consumer`, `broker`, `outcome`), and verifies `ConsumerOrchestrationService` emits **exactly 1 Canonical Log Line** per delivery attempt containing required fields and excluding raw payload |
 | **Trace Propagation** | Verifies W3C `traceparent` context propagates intact from adapter edge into `MessageProcessor` |
+| **Secret Hygiene** | Pre-commit / CI secret scanning (`gitleaks` or equivalent) blocks committed credentials; `ObservabilityContractTest` asserts sensitive headers and raw payloads are excluded from canonical logs |
 | **Stack-Specific Runtime Guards** *(optional per stack)* | E.g., BlockHound when using reactive JVM runtimes; `-race` detector in Go; strict type checking in TypeScript |
 
-### 7.3 Thin Copy-from-Sample Scaffolding (`scripts/new-consumer.sh`)
+### 7.3 Sample-Based Scaffolding (`scripts/scaffold-consumer.sh`)
 
 To eliminate agent hallucination when creating a new consumer slice **without** incurring template-drift maintenance:
 
-- `scripts/new-consumer.sh <kebab-case-name>` copies and renames the living `sample/` slice (`SamplePayload`, `SampleMessageProcessor`, `Sample<Broker>ListenerAdapter`, and their unit test + fixture skeletons) into `application/<feature>/` and `adapter/in/<broker>/`, printing the remaining wiring steps in `config/` and configuration files.
-- Because `sample/` is compiled and tested in CI on every commit, the generator source cannot drift out of sync with the real architecture.
-- An automated smoke test (`NewConsumerScriptTest` or equivalent in other stacks) invokes `scripts/new-consumer.sh` against a temporary workspace copy during the standard test run and verifies all expected files are generated with valid names and zero leftover `Sample` references.
+- `scripts/scaffold-consumer.sh <kebab-case-name>` scaffolds a new consumer slice by copying and renaming the living `sample/` slice (`SamplePayload`, `SampleMessageProcessor`, `Sample<Broker>ListenerAdapter`, and their unit test + fixture skeletons) into `application/<feature>/` and `adapter/in/<broker>/`, printing the remaining wiring steps in `config/` and configuration files.
+- Because `sample/` is compiled and tested in CI on every commit, the scaffold source cannot drift out of sync with the real architecture.
+- An automated smoke test (`ScaffoldConsumerScriptTest` or equivalent in other stacks) invokes `scripts/scaffold-consumer.sh` against a temporary workspace copy during the standard test run and verifies all expected files are generated with valid names and zero leftover `Sample` references.
 
 ---
 
@@ -351,9 +362,10 @@ The current repository (`template-spring-batch-consumer-reactive`, planned renam
    - Expand `HexagonalArchitectureTest` to ban RabbitMQ (`com.rabbitmq..`, `org.springframework.amqp..`) and AWS SQS (`software.amazon.awssdk..`, `io.awspring..`) from `domain`/`application`.
    - Add `BusinessLogicConventionsTest` and `ObservabilityContractTest`.
    - Keep `BlockHoundGuardTest` (stack-specific reactive guard) and `OtelContextPropagationTest` green.
-5. **Add Agent Guidelines & Scaffolding**:
+5. **Add Agent Guidelines, Secrets Hygiene & Scaffolding**:
    - Add `AGENTS.md`, `docs/agent-guides/add-business-logic.md`, `docs/agent-guides/swap-broker-adapter.md`.
-   - Add `scripts/new-consumer.sh` + `NewConsumerScriptTest`.
+   - Add `.env.example` (and ensure `.gitignore` ignores `.env` / local secret files) documenting env-var injection for broker credentials.
+   - Add `scripts/scaffold-consumer.sh` + `ScaffoldConsumerScriptTest`.
    - Update `README.md` and `CLAUDE.md` to position this repo as the Spring Boot reference implementation of the `template-batch-consumer` blueprint.
 6. **Verify end-to-end**: Run full `./mvnw test` (unit, ArchUnit, BlockHound, observability contract, OTel propagation, script smoke test, Testcontainers Kafka integration) and confirm all checks pass.
 
@@ -368,7 +380,7 @@ The current repository (`template-spring-batch-consumer-reactive`, planned renam
 3. **Future Consideration — Approach 3 (Framework / Sidecar Abstraction such as Spring Cloud Stream or Dapr)**:
    - Deferred for now because it couples the blueprint to a specific runtime/sidecar and obscures broker-native retry/DLQ/backpressure tuning in production.
    - **Revisit trigger**: If the organization standardizes on a unified sidecar mesh (e.g., Dapr across Kubernetes clusters) or needs runtime broker switching across dozens of polyglot services without writing per-broker adapters.
-4. **Thin Copy-from-Sample Script over Dedicated NestJS-Style CLI**:
+4. **Sample-Based Scaffolding Script over Dedicated NestJS-Style CLI**:
    - Chosen to capture the low-hallucination benefit of single-command scaffolding while avoiding template drift and AST-maintenance overhead across multiple languages.
    - **Revisit trigger**: If a dedicated platform team maintains >10 consumer templates/month across multiple teams and needs automated AST wiring into config files.
 5. **Core Classifies, Broker Adapter Executes Retry/DLQ**:
