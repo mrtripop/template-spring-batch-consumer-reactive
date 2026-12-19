@@ -102,7 +102,7 @@ public class KafkaConsumerConfig {
         String consumerId = properties.id();
         DeadLetterPublishingRecoverer dltRecoverer = new DeadLetterPublishingRecoverer(kafkaTemplate);
         ConsumerRecordRecoverer countingRecoverer = (record, exception) -> {
-            meterRegistry.counter(MetricNames.MESSAGES_DLT, MetricNames.TAG_CONSUMER, consumerId).increment();
+            meterRegistry.counter(MetricNames.MESSAGES_DEAD_LETTER, MetricNames.TAG_CONSUMER, consumerId).increment();
             dltRecoverer.accept(record, exception);
         };
 
