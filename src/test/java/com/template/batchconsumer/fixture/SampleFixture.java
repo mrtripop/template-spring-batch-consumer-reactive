@@ -16,8 +16,6 @@ public final class SampleFixture {
     public static final String UNKNOWN_CONSUMER_ID = "does-not-exist";
     public static final String SOURCE = "sample-events";
     public static final String DLQ_SOURCE = "sample-events-dlt";
-    public static final String TOPIC = SOURCE;
-    public static final String DLT_TOPIC = DLQ_SOURCE;
     public static final long BLOCK_TIMEOUT_MS = 20_000L;
 
     private SampleFixture() {
@@ -41,7 +39,7 @@ public final class SampleFixture {
 
     public static ConsumerRecord<String, SamplePayload> consumerRecord(
             int partition, long offset, String key, SamplePayload payload) {
-        return new ConsumerRecord<>(TOPIC, partition, offset, key, payload);
+        return new ConsumerRecord<>(SOURCE, partition, offset, key, payload);
     }
 
     public static SampleConsumerProperties consumerProperties() {
