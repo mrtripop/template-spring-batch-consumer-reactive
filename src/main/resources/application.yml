@@ -15,7 +15,7 @@ consumer:
     broker: kafka
     source: sample-events
     concurrency: 3
-    block-timeout-ms: 30000
+    block-timeout-ms: 20000
     auto-offset-reset: earliest
     retry:
       # max-attempts counts RETRIES after the first delivery attempt, not total attempts — 3

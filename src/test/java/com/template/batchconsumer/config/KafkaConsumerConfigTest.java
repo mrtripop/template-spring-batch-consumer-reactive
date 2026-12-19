@@ -14,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
@@ -74,6 +75,29 @@ class KafkaConsumerConfigTest {
 
             // Assert
             assertThat(deserialized).isEqualTo(SampleFixture.samplePayload(expectedId, expectedMessage));
+        }
+    }
+
+    @Nested
+    @DisplayName("listener container factory")
+    class SampleKafkaListenerContainerFactory {
+
+        @Test
+        @SuppressWarnings("unchecked")
+        @DisplayName("sets shutdown timeout above the blocking bridge timeout for graceful drain")
+        void setsShutdownTimeoutAboveBlockTimeout() {
+            // Arrange
+            SampleConsumerProperties properties = SampleFixture.consumerProperties();
+            ConsumerFactory<String, SamplePayload> consumerFactory = mock(ConsumerFactory.class);
+            DefaultErrorHandler errorHandler = mock(DefaultErrorHandler.class);
+
+            // Act
+            ConcurrentKafkaListenerContainerFactory<String, SamplePayload> factory =
+                    config.sampleKafkaListenerContainerFactory(consumerFactory, errorHandler, properties);
+
+            // Assert
+            assertThat(factory.getContainerProperties().getShutdownTimeout())
+                    .isEqualTo(properties.blockTimeoutMs() + KafkaConsumerConfig.SHUTDOWN_HEADROOM_MS);
         }
     }
 

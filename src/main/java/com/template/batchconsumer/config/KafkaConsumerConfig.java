@@ -48,6 +48,7 @@ public class KafkaConsumerConfig {
     public static final String HEADER_DLQ_CONSUMER_ID = "dlq.consumer-id";
     public static final String HEADER_DLQ_ERROR_TYPE = "dlq.error-type";
     public static final String HEADER_DLQ_FAILED_AT = "dlq.failed-at";
+    static final long SHUTDOWN_HEADROOM_MS = 2_000L;
 
     @Bean
     public ConsumerFactory<String, SamplePayload> sampleConsumerFactory(
@@ -77,11 +78,14 @@ public class KafkaConsumerConfig {
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, SamplePayload> sampleKafkaListenerContainerFactory(
             ConsumerFactory<String, SamplePayload> sampleConsumerFactory,
-            DefaultErrorHandler kafkaErrorHandler) {
+            DefaultErrorHandler kafkaErrorHandler,
+            SampleConsumerProperties properties) {
         ConcurrentKafkaListenerContainerFactory<String, SamplePayload> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(sampleConsumerFactory);
         factory.setCommonErrorHandler(kafkaErrorHandler);
+        // Keep block timeout < container shutdown timeout < Spring lifecycle shutdown phase (25s).
+        factory.getContainerProperties().setShutdownTimeout(properties.blockTimeoutMs() + SHUTDOWN_HEADROOM_MS);
         return factory;
     }
 
@@ -145,8 +149,7 @@ public class KafkaConsumerConfig {
 
     private Headers buildDlqHeaders(ConsumerRecord<?, ?> record, Exception exception, String consumerId) {
         // Unwrap only Spring Kafka listener/timestamp wrappers so DeserializationException keeps its type.
-        Exception rootException = ErrorHandlingUtils.findRootCause(exception);
-        Class<?> errorClass = (rootException != null ? rootException : exception).getClass();
+        Class<?> errorClass = ErrorHandlingUtils.findRootCause(exception).getClass();
         String errorType = errorClass.getSimpleName().isEmpty() ? errorClass.getName() : errorClass.getSimpleName();
 
         Headers headers = new RecordHeaders();

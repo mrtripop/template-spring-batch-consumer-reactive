@@ -18,7 +18,7 @@ public final class SampleFixture {
     public static final String DLQ_SOURCE = "sample-events-dlt";
     public static final String TOPIC = SOURCE;
     public static final String DLT_TOPIC = DLQ_SOURCE;
-    public static final long BLOCK_TIMEOUT_MS = 30_000L;
+    public static final long BLOCK_TIMEOUT_MS = 20_000L;
 
     private SampleFixture() {
     }

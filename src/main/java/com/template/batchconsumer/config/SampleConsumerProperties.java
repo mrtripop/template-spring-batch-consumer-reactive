@@ -9,7 +9,7 @@ public record SampleConsumerProperties(
         @DefaultValue("kafka") String broker,
         String source,
         int concurrency,
-        @DefaultValue("30000") long blockTimeoutMs,
+        @DefaultValue("20000") long blockTimeoutMs,
         @DefaultValue("earliest") String autoOffsetReset,
         Retry retry) {
 

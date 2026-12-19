@@ -38,7 +38,7 @@ public class SampleKafkaListenerAdapter {
     public SampleKafkaListenerAdapter(
             ConsumeMessageUseCase<SamplePayload> consumeMessageUseCase,
             @Value("${consumer.sample.id}") String consumerId,
-            @Value("${consumer.sample.block-timeout-ms:30000}") long blockTimeoutMs) {
+            @Value("${consumer.sample.block-timeout-ms:20000}") long blockTimeoutMs) {
         this.consumeMessageUseCase = consumeMessageUseCase;
         this.consumerId = consumerId;
         this.blockTimeout = Duration.ofMillis(blockTimeoutMs);
