@@ -32,7 +32,7 @@ The existing repository (`template-spring-batch-consumer-reactive`, planned to b
 | Logging | **Canonical Log Lines** — exactly 1 wide structured JSON log line per message attempt at completion; zero raw payload / PII |
 | Operational control | Standard lifecycle ops (`START`, `STOP`, `PAUSE`, `RESUME`, `STATUS`) via `ConsumerLifecycleUseCase` + `ConsumerLifecycleControlPort` |
 | Secrets management | Zero committed secrets; prefer short-lived auto-refreshing credentials (OIDC/STS, `OAUTHBEARER`, Vault dynamic leases, short-lived mTLS); runtime injection; log redaction; secret scanning (`gitleaks`) |
-| Agent guardrails | `AGENTS.md` + 2 playbooks + stack-native computational checks (architecture lint, observability contract tests, secret scanning) |
+| Agent guardrails | `AGENTS.md` + 2 playbooks + Gitflow & Conventional Commits + stack-native computational checks (architecture lint, observability contract tests, secret scanning, commit lint) |
 | Scaffolding | **Living sample slice** + **sample-based scaffold script** (`./scripts/scaffold-consumer.sh`) with automated smoke test |
 
 ---
@@ -88,7 +88,7 @@ All stacks MUST keep the same **semantic names** for layers, ports, domain types
   - `consumer.<feature>.concurrency`
   - `consumer.<feature>.retry.{max-attempts,initial-interval-ms,multiplier,max-interval-ms}`
 - **Metrics**: dot-separated `lowercase.snake_case` (`consumer.messages.processed`, `consumer.messages.dead_letter`, `consumer.processing.duration`).
-- **Canonical log fields**: `camelCase` JSON keys matching OpenTelemetry/observability tooling conventions (`traceId`, `spanId`, `consumerId`, `messageId`, `routingKey`, `durationMs`, `errorType`, `errorMessage`, `deadLettered`, `attrs`).
+- **Canonical log fields**: `snake_case` JSON keys (`trace_id`, `span_id`, `consumer_id`, `broker`, `source`, `message_id`, `routing_key`, `outcome`, `duration_ms`, `error_type`, `error_message`, `dead_lettered`, `attrs`).
 
 ---
 
@@ -267,21 +267,21 @@ To minimize production log storage and eliminate noisy multi-line step logging, 
   "timestamp": "2026-12-19T08:15:02.418Z",
   "level": "WARN",
   "canonical": true,
-  "consumerId": "order-created-consumer",
+  "consumer_id": "order-created-consumer",
   "broker": "kafka",
   "source": "order-events",
-  "messageId": "order-events-2-10482",
-  "routingKey": "ORD-2026-9042",
+  "message_id": "order-events-2-10482",
+  "routing_key": "ORD-2026-9042",
   "outcome": "RETRYABLE_FAILURE",
-  "durationMs": 312,
-  "errorType": "DownstreamTimeoutException",
-  "errorMessage": "Inventory API timed out after 300ms",
+  "duration_ms": 312,
+  "error_type": "DownstreamTimeoutException",
+  "error_message": "Inventory API timed out after 300ms",
   "attrs": { "kafka.partition": "2", "kafka.offset": "10482" }
 }
 ```
 
 - **Log level mapping**: `SUCCESS` -> `INFO`; `RETRYABLE_FAILURE` -> `WARN`; `NON_RETRYABLE_FAILURE` -> `ERROR`.
-- **Trace correlation**: `traceId` and `spanId` are injected automatically by the stack's OTel/logging bridge (e.g., MDC in JVM, context logger in Go/TS).
+- **Trace correlation**: `trace_id` and `span_id` are injected automatically by the stack's OTel/logging bridge (e.g., MDC in JVM, context logger in Go/TS).
 - **Privacy guardrail**: Raw `payload` and PII/secrets must **never** be logged by default.
 - **No scattered processor logs**: `MessageProcessor` implementations must not instantiate their own loggers (enforced by architecture lint) to guarantee 1 canonical line per attempt.
 
@@ -309,7 +309,14 @@ Consumer services routinely handle sensitive credentials (Kafka SASL/JAAS passwo
 
 ### 7.1 Documentation Structure for Agents
 
-1. **`AGENTS.md`** (root entrypoint): Concise repository map, naming conventions, non-negotiable architectural invariants, single verification command, and links to the two playbooks.
+1. **`AGENTS.md`** (root entrypoint): Concise repository map, naming conventions, Git workflow & commit convention, non-negotiable architectural invariants, single verification command, and links to the two playbooks.
+   - **Branch workflow (Gitflow)**:
+     - Long-lived branches: `main` (production releases only) and `develop` (integration branch).
+     - Short-lived branches: `feature/<kebab-case>` (branch from `develop`, merge back to `develop` via PR/MR), `release/<semver>` (branch from `develop`, merge to `main` + back-merge to `develop`), and `hotfix/<kebab-case>` (branch from `main`, merge to `main` + `develop`).
+     - **Agent rule**: Never commit or force-push directly to `main` or `develop`; always work on a `feature/*` or `hotfix/*` branch and open a PR/MR.
+   - **Commit convention (Conventional Commits)**:
+     - Format: `<type>(<scope>): <imperative summary>` (e.g., `feat(order-created): add order consumer processor`, `fix(kafka): commit offset only after dlt publish`, `refactor(domain): make message envelope broker-neutral`).
+     - Allowed types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, `ci`, `build`. Breaking changes use `!` (e.g., `feat(domain)!: ...`) or a `BREAKING CHANGE:` footer.
 2. **`docs/agent-guides/add-business-logic.md`**: Step-by-step recipe for contributing a new consumer feature:
    - Run `./scripts/scaffold-consumer.sh <feature-name>` to scaffold files from the living `sample/` slice.
    - Define immutable payload type and any outbound ports (`application/port/out/`).
@@ -337,6 +344,7 @@ Rules that can be checked mechanically MUST be enforced in CI using each stack's
 | **Observability Contract** | Verifies every emitted consumer metric uses constants from `MetricNames` with only allowed low-cardinality tags (`consumer`, `broker`, `outcome`), and verifies `ConsumerOrchestrationService` emits **exactly 1 Canonical Log Line** per delivery attempt containing required fields and excluding raw payload |
 | **Trace Propagation** | Verifies W3C `traceparent` context propagates intact from adapter edge into `MessageProcessor` |
 | **Secret Hygiene** | Pre-commit / CI secret scanning (`gitleaks` or equivalent) blocks committed credentials; `ObservabilityContractTest` asserts sensitive headers and raw payloads are excluded from canonical logs |
+| **Git & Commit Hygiene** | Commit-message lint (`commitlint` or CI regex check) enforces Conventional Commits format; branch protection enforces Gitflow (no direct pushes to `main` / `develop`) |
 | **Stack-Specific Runtime Guards** *(optional per stack)* | E.g., BlockHound when using reactive JVM runtimes; `-race` detector in Go; strict type checking in TypeScript |
 
 ### 7.3 Sample-Based Scaffolding (`scripts/scaffold-consumer.sh`)
