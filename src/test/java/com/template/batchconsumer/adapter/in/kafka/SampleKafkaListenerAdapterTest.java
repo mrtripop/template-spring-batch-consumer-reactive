@@ -6,6 +6,7 @@ import com.template.batchconsumer.domain.model.MessageEnvelope;
 import com.template.batchconsumer.domain.model.ProcessingOutcome;
 import com.template.batchconsumer.fixture.SampleFixture;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -141,6 +142,28 @@ class SampleKafkaListenerAdapterTest {
             assertThat(envelope.headers())
                     .containsEntry(validHeader, validValue)
                     .doesNotContainKey(nullValueHeader);
+        }
+
+        @Test
+        @DisplayName("skips headers with null keys safely")
+        void skipsHeadersWithNullKeysSafely() {
+            // Arrange
+            String validHeader = "traceparent";
+            String validValue = "00-22222222222222222222222222222222-3333333333333333-01";
+            // RecordHeader forbids null keys at construction; mock Header to exercise the null-key guard.
+            Header nullKeyHeader = Mockito.mock(Header.class);
+            Mockito.when(nullKeyHeader.key()).thenReturn(null);
+            Mockito.when(nullKeyHeader.value()).thenReturn("orphan-value".getBytes(StandardCharsets.UTF_8));
+            ConsumerRecord<String, SamplePayload> record =
+                    SampleFixture.consumerRecord(0, 3L, "key-null-key", SampleFixture.samplePayload("id-nk", "payload"));
+            record.headers().add(nullKeyHeader);
+            record.headers().add(validHeader, validValue.getBytes(StandardCharsets.UTF_8));
+
+            // Act
+            MessageEnvelope<SamplePayload> envelope = adapter.toEnvelope(record);
+
+            // Assert
+            assertThat(envelope.headers()).containsExactly(Map.entry(validHeader, validValue));
         }
     }
 

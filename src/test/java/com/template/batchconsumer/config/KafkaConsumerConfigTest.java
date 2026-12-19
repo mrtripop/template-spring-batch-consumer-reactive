@@ -19,6 +19,8 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.ListenerExecutionFailedException;
 import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.kafka.listener.TimestampedException;
+import org.springframework.kafka.support.serializer.DeserializationException;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 
 import java.nio.charset.StandardCharsets;
@@ -162,6 +164,63 @@ class KafkaConsumerConfigTest {
             assertThat(Instant.parse(readHeader(headers, KafkaConsumerConfig.HEADER_DLQ_FAILED_AT)))
                     .isBetween(beforeFailure, afterFailure);
             assertThat(readHeader(headers, traceHeader)).isEqualTo(traceValue);
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        @DisplayName("preserves DeserializationException as dlq.error-type instead of its inner cause")
+        void preservesDeserializationExceptionAsDlqErrorType() {
+            // Arrange
+            SampleConsumerProperties properties = new SampleConsumerProperties(
+                    SampleFixture.CONSUMER_ID,
+                    SampleFixture.BROKER,
+                    SampleFixture.SOURCE,
+                    3,
+                    SampleFixture.BLOCK_TIMEOUT_MS,
+                    "earliest",
+                    new SampleConsumerProperties.Retry(0, 0L, 1.0, 0L));
+            KafkaTemplate<Object, Object> kafkaTemplate = mock(KafkaTemplate.class);
+            when(kafkaTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
+            DefaultErrorHandler errorHandler = config.kafkaErrorHandler(kafkaTemplate, new SimpleMeterRegistry(), properties);
+            ConsumerRecord<Object, Object> record = new ConsumerRecord<>(SampleFixture.SOURCE, 0, 0L, "key", "value");
+            Consumer<?, ?> consumer = mock(Consumer.class);
+            MessageListenerContainer container = mock(MessageListenerContainer.class);
+            DeserializationException failure = new DeserializationException(
+                    "malformed json", new byte[0], false, new IllegalArgumentException("unexpected token"));
+
+            // Act
+            errorHandler.handleOne(failure, record, consumer, container);
+
+            // Assert
+            ArgumentCaptor<ProducerRecord<Object, Object>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
+            verify(kafkaTemplate).send(captor.capture());
+            assertThat(readHeader(captor.getValue().headers(), KafkaConsumerConfig.HEADER_DLQ_ERROR_TYPE))
+                    .isEqualTo(DeserializationException.class.getSimpleName());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        @DisplayName("unwraps nested TimestampedException and ListenerExecutionFailedException for dlq.error-type")
+        void unwrapsNestedTimestampedAndListenerWrapperExceptionsForDlqErrorType() {
+            // Arrange
+            KafkaTemplate<Object, Object> kafkaTemplate = mock(KafkaTemplate.class);
+            when(kafkaTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
+            DefaultErrorHandler errorHandler =
+                    config.kafkaErrorHandler(kafkaTemplate, new SimpleMeterRegistry(), SampleFixture.consumerProperties());
+            ConsumerRecord<Object, Object> record = new ConsumerRecord<>(SampleFixture.SOURCE, 0, 0L, "key", "value");
+            Consumer<?, ?> consumer = mock(Consumer.class);
+            MessageListenerContainer container = mock(MessageListenerContainer.class);
+            Exception failure = new TimestampedException(new ListenerExecutionFailedException(
+                    "listener failed", new NonRetryableProcessingException("invalid message")));
+
+            // Act
+            errorHandler.handleOne(failure, record, consumer, container);
+
+            // Assert
+            ArgumentCaptor<ProducerRecord<Object, Object>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
+            verify(kafkaTemplate).send(captor.capture());
+            assertThat(readHeader(captor.getValue().headers(), KafkaConsumerConfig.HEADER_DLQ_ERROR_TYPE))
+                    .isEqualTo(NonRetryableProcessingException.class.getSimpleName());
         }
     }
 

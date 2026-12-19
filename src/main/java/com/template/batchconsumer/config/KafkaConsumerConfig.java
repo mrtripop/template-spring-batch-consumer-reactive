@@ -25,6 +25,7 @@ import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.ErrorHandlingUtils;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
@@ -143,9 +144,9 @@ public class KafkaConsumerConfig {
     }
 
     private Headers buildDlqHeaders(ConsumerRecord<?, ?> record, Exception exception, String consumerId) {
-        // Spring Kafka wraps listener errors in ListenerExecutionFailedException.
-        Throwable rootException = exception.getCause() != null ? exception.getCause() : exception;
-        Class<?> errorClass = rootException.getClass();
+        // Unwrap only Spring Kafka listener/timestamp wrappers so DeserializationException keeps its type.
+        Exception rootException = ErrorHandlingUtils.findRootCause(exception);
+        Class<?> errorClass = (rootException != null ? rootException : exception).getClass();
         String errorType = errorClass.getSimpleName().isEmpty() ? errorClass.getName() : errorClass.getSimpleName();
 
         Headers headers = new RecordHeaders();
