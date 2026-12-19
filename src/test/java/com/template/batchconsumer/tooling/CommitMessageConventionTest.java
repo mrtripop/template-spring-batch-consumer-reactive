@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,6 +29,7 @@ class CommitMessageConventionTest {
     private static final String EMPTY_SUBJECT_MARKER = "<empty>";
     private static final int MIN_SUMMARY_LENGTH = 2;
     private static final int MAX_SUMMARY_LENGTH = 100;
+    private static final long PROCESS_TIMEOUT_SECONDS = 5L;
 
     @TempDir
     Path tempDir;
@@ -68,7 +70,13 @@ class CommitMessageConventionTest {
         } else {
             process.getOutputStream().close();
         }
-        int exitCode = process.waitFor();
+        boolean completed = process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        if (!completed) {
+            process.destroyForcibly();
+            process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            throw new AssertionError("Validator script timed out after " + PROCESS_TIMEOUT_SECONDS + " seconds");
+        }
+        int exitCode = process.exitValue();
         return new ValidationResult(
                 exitCode,
                 Files.readString(stdoutFile, StandardCharsets.UTF_8),
@@ -92,6 +100,22 @@ class CommitMessageConventionTest {
             // Assert
             assertThat(isRegularFile).isTrue();
             assertThat(isExecutable).isTrue();
+        }
+
+        @Test
+        @DisplayName("validator script can be executed directly via its shebang")
+        void validatorScriptExecutesDirectlyViaShebang() throws IOException, InterruptedException {
+            // Arrange
+            Path messageFile = writeCommitMessageFile(VALID_HEADER_PREFIX + "direct execution\n");
+            List<String> directCommand = List.of(VALIDATOR_SCRIPT.toAbsolutePath().toString(), messageFile.toString());
+
+            // Act
+            ValidationResult result = runValidator(directCommand, null);
+
+            // Assert
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.stdout()).isEmpty();
+            assertThat(result.stderr()).isEmpty();
         }
 
         @Test
@@ -172,6 +196,7 @@ class CommitMessageConventionTest {
                 "update code",
                 "FEAT: uppercase type",
                 "feat(): empty scope",
+                "feat(Kafka): uppercase scope",
                 "feat!(scope): misplaced breaking marker",
                 "feat(kafka):",
                 "feat(kafka):   ",
