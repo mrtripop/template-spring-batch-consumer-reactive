@@ -21,7 +21,9 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -79,8 +81,8 @@ class OtelContextPropagationTest {
         // Arrange
         spanExporter.reset();
         MessageProcessor<String> processor = new SpanCreatingProcessor();
-        MessageEnvelope<String> envelope =
-                new MessageEnvelope<>("sample-consumer", "sample-events", 0, 0L, "key", "payload");
+        MessageEnvelope<String> envelope = new MessageEnvelope<>(
+                "sample-events-0-0", "sample-consumer", "sample-events", "key", Map.of(), Map.of(), Instant.EPOCH, "payload");
 
         Span consumerSpan = tracer.spanBuilder("sample-events process")
                 .setSpanKind(SpanKind.CONSUMER)

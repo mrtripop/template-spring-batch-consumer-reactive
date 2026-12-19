@@ -19,6 +19,7 @@ import reactor.test.StepVerifier;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
@@ -46,7 +47,8 @@ class ConsumerOrchestrationServiceTest {
 
     /** Builds an envelope for this consumer/topic, varying only offset and key per test. */
     private MessageEnvelope<String> envelope(long offset, String key) {
-        return new MessageEnvelope<>(CONSUMER_ID, TOPIC, 0, offset, key, "payload");
+        return new MessageEnvelope<>(
+                TOPIC + "-0-" + offset, CONSUMER_ID, TOPIC, key, Map.of(), Map.of(), Instant.EPOCH, "payload");
     }
 
     @Nested

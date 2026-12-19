@@ -8,6 +8,7 @@ import com.template.batchconsumer.fixture.SampleFixture;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import reactor.core.publisher.Mono;
 
@@ -35,11 +36,15 @@ class SampleKafkaListenerAdapterTest {
         MessageEnvelope<SamplePayload> envelope = adapter.toEnvelope(record);
 
         // Assert
+        assertThat(envelope.messageId()).isEqualTo(SampleFixture.SOURCE + "-" + partition + "-" + offset);
         assertThat(envelope.consumerId()).isEqualTo(SampleFixture.CONSUMER_ID);
-        assertThat(envelope.topic()).isEqualTo(SampleFixture.TOPIC);
-        assertThat(envelope.partition()).isEqualTo(partition);
-        assertThat(envelope.offset()).isEqualTo(offset);
-        assertThat(envelope.key()).isEqualTo(key);
+        assertThat(envelope.source()).isEqualTo(SampleFixture.SOURCE);
+        assertThat(envelope.routingKey()).isEqualTo(key);
+        assertThat(envelope.headers()).isEmpty();
+        assertThat(envelope.attributes())
+                .containsEntry("kafka.partition", String.valueOf(partition))
+                .containsEntry("kafka.offset", String.valueOf(offset));
+        assertThat(envelope.receivedAt()).isNotNull();
         assertThat(envelope.payload()).isEqualTo(payload);
     }
 
@@ -47,8 +52,11 @@ class SampleKafkaListenerAdapterTest {
     @DisplayName("bridges onMessage by blocking on the composed use-case Mono")
     void onMessageBlocksOnComposedUseCaseMono() {
         // Arrange
+        int partition = 0;
+        long offset = 0L;
+        String key = "key-2";
         SamplePayload payload = SampleFixture.samplePayload("id-2", "hello");
-        ConsumerRecord<String, SamplePayload> record = SampleFixture.consumerRecord(0, 0L, "key-2", payload);
+        ConsumerRecord<String, SamplePayload> record = SampleFixture.consumerRecord(partition, offset, key, payload);
         Mockito.when(consumeMessageUseCase.consume(Mockito.any()))
                 .thenReturn(Mono.just(ProcessingOutcome.SUCCESS));
 
@@ -56,6 +64,14 @@ class SampleKafkaListenerAdapterTest {
         adapter.onMessage(record);
 
         // Assert
-        Mockito.verify(consumeMessageUseCase).consume(adapter.toEnvelope(record));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<MessageEnvelope<SamplePayload>> captor = ArgumentCaptor.forClass(MessageEnvelope.class);
+        Mockito.verify(consumeMessageUseCase).consume(captor.capture());
+        MessageEnvelope<SamplePayload> captured = captor.getValue();
+        assertThat(captured.messageId()).isEqualTo(SampleFixture.SOURCE + "-" + partition + "-" + offset);
+        assertThat(captured.consumerId()).isEqualTo(SampleFixture.CONSUMER_ID);
+        assertThat(captured.source()).isEqualTo(SampleFixture.SOURCE);
+        assertThat(captured.routingKey()).isEqualTo(key);
+        assertThat(captured.payload()).isEqualTo(payload);
     }
 }

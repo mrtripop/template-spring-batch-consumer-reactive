@@ -9,6 +9,8 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 
 /**
  * Example Kafka listener adapter — bridges Spring Kafka's imperative {@code @KafkaListener}
@@ -44,11 +46,15 @@ public class SampleKafkaListenerAdapter {
 
     MessageEnvelope<SamplePayload> toEnvelope(ConsumerRecord<String, SamplePayload> record) {
         return new MessageEnvelope<>(
+                record.topic() + "-" + record.partition() + "-" + record.offset(),
                 consumerId,
                 record.topic(),
-                record.partition(),
-                record.offset(),
                 record.key(),
+                Map.of(),
+                Map.of(
+                        "kafka.partition", String.valueOf(record.partition()),
+                        "kafka.offset", String.valueOf(record.offset())),
+                Instant.now(),
                 record.value());
     }
 }
