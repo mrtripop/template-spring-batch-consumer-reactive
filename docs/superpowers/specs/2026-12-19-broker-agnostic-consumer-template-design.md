@@ -88,7 +88,7 @@ All stacks MUST keep the same **semantic names** for layers, ports, domain types
   - `consumer.<feature>.concurrency`
   - `consumer.<feature>.retry.{max-attempts,initial-interval-ms,multiplier,max-interval-ms}`
 - **Metrics**: dot-separated `lowercase.snake_case` (`consumer.messages.processed`, `consumer.messages.dead_letter`, `consumer.processing.duration`).
-- **Canonical log fields**: `snake_case` JSON keys (`trace_id`, `span_id`, `consumer_id`, `broker`, `source`, `message_id`, `routing_key`, `outcome`, `duration_ms`, `error_type`, `error_message`, `dead_lettered`, `attrs`).
+- **Canonical log fields**: `camelCase` JSON keys following OpenTelemetry/observability conventions (`traceId`, `spanId`, `consumerId`, `broker`, `source`, `messageId`, `routingKey`, `outcome`, `durationMs`, `errorType`, `errorMessage`, `deadLettered`, `attrs`).
 
 ---
 
@@ -267,21 +267,21 @@ To minimize production log storage and eliminate noisy multi-line step logging, 
   "timestamp": "2026-12-19T08:15:02.418Z",
   "level": "WARN",
   "canonical": true,
-  "consumer_id": "order-created-consumer",
+  "consumerId": "order-created-consumer",
   "broker": "kafka",
   "source": "order-events",
-  "message_id": "order-events-2-10482",
-  "routing_key": "ORD-2026-9042",
+  "messageId": "order-events-2-10482",
+  "routingKey": "ORD-2026-9042",
   "outcome": "RETRYABLE_FAILURE",
-  "duration_ms": 312,
-  "error_type": "DownstreamTimeoutException",
-  "error_message": "Inventory API timed out after 300ms",
+  "durationMs": 312,
+  "errorType": "DownstreamTimeoutException",
+  "errorMessage": "Inventory API timed out after 300ms",
   "attrs": { "kafka.partition": "2", "kafka.offset": "10482" }
 }
 ```
 
 - **Log level mapping**: `SUCCESS` -> `INFO`; `RETRYABLE_FAILURE` -> `WARN`; `NON_RETRYABLE_FAILURE` -> `ERROR`.
-- **Trace correlation**: `trace_id` and `span_id` are injected automatically by the stack's OTel/logging bridge (e.g., MDC in JVM, context logger in Go/TS).
+- **Trace correlation**: `traceId` and `spanId` are injected automatically by the stack's OTel/logging bridge (e.g., MDC in JVM, context logger in Go/TS).
 - **Privacy guardrail**: Raw `payload` and PII/secrets must **never** be logged by default.
 - **No scattered processor logs**: `MessageProcessor` implementations must not instantiate their own loggers (enforced by architecture lint) to guarantee 1 canonical line per attempt.
 
