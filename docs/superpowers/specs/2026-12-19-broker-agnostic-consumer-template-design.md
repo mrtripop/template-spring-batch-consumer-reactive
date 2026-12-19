@@ -25,6 +25,7 @@ The existing repository (`template-spring-batch-consumer-reactive`, planned to b
 | Broker binding model | **1 service = 1 broker** (swappable inbound/outbound adapters; core is 100% broker-free) |
 | Execution model | **Stack-defined** — imperative/virtual threads, reactive, or async/await; blueprint interfaces express pure contracts without tying to `Mono`/`Flux` or any async library |
 | Processing model | **Single-message default** (`MessageProcessor<T>`) + documented **ETL / bulk-write extension seam** (`BatchMessageProcessor<T>`) |
+| Delivery resilience | At-least-once idempotency contract; Tolerant Reader deserialization (ignore unknown fields); standard DLQ triage headers (`dlq.*`); graceful `SIGTERM` in-flight drain |
 | Retry & Dead-Letter | **Core classifies** (`SUCCESS`, `RETRYABLE_FAILURE`, `NON_RETRYABLE_FAILURE`); **Broker Adapter executes** native retry/backoff/DLQ |
 | Architecture style | Single-module Hexagonal (`domain`, `application`, `adapter.in`, `adapter.out`, `config`) |
 | Metrics | Broker-neutral golden signals (`processed`, `duration`, `retried`, `dead_letter`) with strict low-cardinality tags (`consumer`, `broker`, `outcome`) |
@@ -223,6 +224,17 @@ For SQS (`BatchItemFailure` response) and RabbitMQ (per-delivery `basicAck`/`bas
 
 *YAGNI note for reference samples*: Single-message (`MessageProcessor<T>`) is the active implementation in the template; do **not** commit unused dead `BatchMessageProcessor` classes into starter repos until a concrete service opts in.
 
+### 5.4 Delivery Resilience: Idempotency, Tolerant Reader & DLQ Triage Metadata
+
+1. **Idempotency contract (At-Least-Once safety)**: Every supported broker delivers at-least-once across retries, rebalances, and redeliveries. `MessageProcessor<T>` implementations MUST be idempotent and derive their `idempotencyKey` from a stable business key in `payload` or `headers["idempotency-key"]` — never from volatile broker delivery handles (`sqs.receiptHandle`, `amqp.deliveryTag`).
+2. **Tolerant Reader deserialization**: Inbound adapter deserializers MUST ignore unknown fields by default (e.g., Jackson `FAIL_ON_UNKNOWN_PROPERTIES = false`, Go default `json.Unmarshal`, TypeScript non-strict schema parsing) so additive upstream producer changes never trigger poison-pill DLQ storms.
+3. **Standard DLQ Triage Headers**: Whenever an adapter routes a message to a dead-letter destination, it MUST attach standard diagnostic headers so operators and replay tools can triage and re-drive messages safely:
+   - `dlq.original-source` — original topic/queue name (`envelope.source`)
+   - `dlq.consumer-id` — consumer that failed (`envelope.consumerId`)
+   - `dlq.error-type` — exception/error class name (no secrets/raw payload)
+   - `dlq.failed-at` — UTC ISO-8601 failure timestamp
+   - `traceparent` — preserved W3C trace context for linking back to the failing trace
+
 ---
 
 ## 6. Observability & Operational Control Standard
@@ -285,13 +297,23 @@ To minimize production log storage and eliminate noisy multi-line step logging, 
 - **Privacy guardrail**: Raw `payload` and PII/secrets must **never** be logged by default.
 - **No scattered processor logs**: `MessageProcessor` implementations must not instantiate their own loggers (enforced by architecture lint) to guarantee 1 canonical line per attempt.
 
-### 6.4 Operational Control Surface
+### 6.4 Operational Control, Health Probes & Graceful Shutdown
 
 Every service exposes a consistent runtime lifecycle control surface backed by `ConsumerLifecycleUseCase` -> `ConsumerLifecycleControlPort`:
 - `GET /ops/consumers` (e.g., `/actuator/consumers` in Spring Boot, `/q/consumers` in Quarkus) — list status of all registered consumers.
 - `GET /ops/consumers/{consumerId}` — get status of a single consumer (`404` if unknown).
 - `POST /ops/consumers/{consumerId}/{START|STOP|PAUSE|RESUME}` — mutate consumer container state (`404` if unknown).
 - **Security boundary**: Management/ops endpoints must be isolated on a separate internal port and/or protected by authentication/authorization before production deployment.
+
+#### Health Probe Separation (Liveness vs Readiness)
+- **Liveness**: Reflects process/runtime liveness only. An operator intentionally calling `PAUSE` or `STOP` via the ops endpoint MUST NOT fail the Liveness probe (otherwise Kubernetes restarts the pod and undoes the pause).
+- **Readiness**: Reflects ability to accept/process traffic (broker connectivity initialized). Individual poison-pill failures MUST NOT fail Readiness and take down a healthy pod.
+
+#### Graceful Shutdown & In-Flight Drain
+On `SIGTERM` (rolling deployment, scale-in, node drain), the runtime and broker adapter MUST execute a deterministic 3-step shutdown:
+1. **Stop intake first**: Pause/stop polling new messages from the broker immediately.
+2. **Drain in-flight work**: Wait for currently executing messages to complete and ack/commit up to a bounded `shutdown-timeout`.
+3. **Respect timeout budgets**: Configure `shutdown-timeout` strictly shorter than Kubernetes `terminationGracePeriodSeconds` (leaving headroom for final commit/flush) and shorter than broker redelivery timeouts (Kafka `max.poll.interval.ms`, SQS `VisibilityTimeout`).
 
 ### 6.5 Secrets & Credential Management
 
@@ -366,7 +388,9 @@ The current repository (`template-spring-batch-consumer-reactive`, planned renam
    - Rename `MetricNames.MESSAGES_DLT` -> `MetricNames.MESSAGES_DEAD_LETTER` (`consumer.messages.dead_letter`) and add `MetricNames.TAG_BROKER` (`broker`).
    - Update `ConsumerOrchestrationService` to accept `brokerName`, tag metrics with `broker`, and emit **1 structured Canonical Log Line** per delivery attempt (`INFO` / `WARN` / `ERROR`, excluding raw payload).
    - Update `KafkaConsumerConfig` to tag `retried` and `dead_letter` metrics with `broker="kafka"`.
-3. **Update Kafka sample adapter**: Update `SampleKafkaListenerAdapter` to construct the broker-neutral `MessageEnvelope<SamplePayload>` (populating `messageId`, `source`, `routingKey`, `headers`, `attributes` with `kafka.partition`/`kafka.offset`, and `receivedAt`).
+3. **Update Kafka sample adapter & resilience defaults**:
+   - Update `SampleKafkaListenerAdapter` to construct the broker-neutral `MessageEnvelope<SamplePayload>` (populating `messageId`, `source`, `routingKey`, `headers`, `attributes` with `kafka.partition`/`kafka.offset`, and `receivedAt`).
+   - Ensure Jackson deserialization ignores unknown properties (Tolerant Reader), `DeadLetterPublishingRecoverer` attaches standard `dlq.*` triage headers, and `application.yml` configures graceful shutdown (`server.shutdown: graceful`, `spring.lifecycle.timeout-per-shutdown-phase`).
 4. **Add Computational Guardrails**:
    - Expand `HexagonalArchitectureTest` to ban RabbitMQ (`com.rabbitmq..`, `org.springframework.amqp..`) and AWS SQS (`software.amazon.awssdk..`, `io.awspring..`) from `domain`/`application`.
    - Add `BusinessLogicConventionsTest` and `ObservabilityContractTest`.
