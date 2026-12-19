@@ -4,55 +4,61 @@ import com.template.batchconsumer.domain.exception.NonRetryableProcessingExcepti
 import com.template.batchconsumer.domain.exception.RetryableProcessingException;
 import com.template.batchconsumer.domain.model.MessageEnvelope;
 import com.template.batchconsumer.domain.model.ProcessingOutcome;
+import com.template.batchconsumer.fixture.SampleFixture;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 @DisplayName("Sample message processor")
 class SampleMessageProcessorTest {
-
-    private static final String CONSUMER_ID = "sample-consumer";
-    private static final String TOPIC = "sample-events";
-
     private final SampleMessageProcessor processor = new SampleMessageProcessor();
 
-    @Test
-    @DisplayName("an ordinary payload succeeds")
-    void succeedsForOrdinaryPayload() {
-        // Arrange
-        MessageEnvelope<SamplePayload> envelope = envelopeWithMessage("hello world");
+    @Nested
+    @DisplayName("when given an ordinary payload")
+    class OrdinaryPayload {
+        @Test
+        @DisplayName("succeeds without throwing an exception")
+        void succeedsForOrdinaryPayload() {
+            MessageEnvelope<SamplePayload> envelope = SampleFixture.envelope(
+                    "key", SampleFixture.samplePayload("id-1", "hello world"));
 
-        // Act & Assert
-        StepVerifier.create(processor.process(envelope))
-                .expectNext(ProcessingOutcome.SUCCESS)
-                .verifyComplete();
+            Mono<ProcessingOutcome> result = processor.process(envelope);
+
+            StepVerifier.create(result)
+                    .expectNext(ProcessingOutcome.SUCCESS)
+                    .verifyComplete();
+        }
     }
 
-    @Test
-    @DisplayName("the retryable trigger raises a RetryableProcessingException")
-    void raisesRetryableExceptionForRetryTrigger() {
-        // Arrange
-        MessageEnvelope<SamplePayload> envelope = envelopeWithMessage(SampleMessageProcessor.RETRYABLE_TRIGGER);
+    @Nested
+    @DisplayName("when given a failure trigger payload")
+    class FailureTriggers {
+        @Test
+        @DisplayName("the retryable trigger raises a RetryableProcessingException")
+        void raisesRetryableExceptionForRetryTrigger() {
+            MessageEnvelope<SamplePayload> envelope = SampleFixture.envelope(
+                    "key", SampleFixture.samplePayload("id-1", SampleMessageProcessor.RETRYABLE_TRIGGER));
 
-        // Act & Assert
-        StepVerifier.create(processor.process(envelope))
-                .expectError(RetryableProcessingException.class)
-                .verify();
-    }
+            Mono<ProcessingOutcome> result = processor.process(envelope);
 
-    @Test
-    @DisplayName("the non-retryable trigger raises a NonRetryableProcessingException")
-    void raisesNonRetryableExceptionForFatalTrigger() {
-        // Arrange
-        MessageEnvelope<SamplePayload> envelope = envelopeWithMessage(SampleMessageProcessor.NON_RETRYABLE_TRIGGER);
+            StepVerifier.create(result)
+                    .expectError(RetryableProcessingException.class)
+                    .verify();
+        }
 
-        // Act & Assert
-        StepVerifier.create(processor.process(envelope))
-                .expectError(NonRetryableProcessingException.class)
-                .verify();
-    }
+        @Test
+        @DisplayName("the non-retryable trigger raises a NonRetryableProcessingException")
+        void raisesNonRetryableExceptionForFatalTrigger() {
+            MessageEnvelope<SamplePayload> envelope = SampleFixture.envelope(
+                    "key", SampleFixture.samplePayload("id-1", SampleMessageProcessor.NON_RETRYABLE_TRIGGER));
 
-    private MessageEnvelope<SamplePayload> envelopeWithMessage(String message) {
-        return new MessageEnvelope<>(CONSUMER_ID, TOPIC, 0, 0L, "key", new SamplePayload("id-1", message));
+            Mono<ProcessingOutcome> result = processor.process(envelope);
+
+            StepVerifier.create(result)
+                    .expectError(NonRetryableProcessingException.class)
+                    .verify();
+        }
     }
 }

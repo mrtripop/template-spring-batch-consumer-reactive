@@ -16,7 +16,6 @@ import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 
 @Configuration
 public class ApplicationConfig {
-
     @Bean
     public ConsumerLifecycleControlPort consumerLifecycleControlPort(KafkaListenerEndpointRegistry registry) {
         return new KafkaListenerLifecycleAdapter(registry);
@@ -28,12 +27,13 @@ public class ApplicationConfig {
             MeterRegistry meterRegistry,
             ConsumerLifecycleControlPort consumerLifecycleControlPort) {
         return new ConsumerOrchestrationService<>(
-                properties.id(), new SampleMessageProcessor(), meterRegistry, consumerLifecycleControlPort);
+                properties.id(),
+                properties.broker(),
+                new SampleMessageProcessor(),
+                meterRegistry,
+                consumerLifecycleControlPort);
     }
 
-    // @Primary breaks a real ambiguity: ConsumerOrchestrationService implements both use-case
-    // interfaces directly, so it's also an autowire candidate here. Only this alias needs it —
-    // consumerLifecycleUseCase below resolves by name-match instead.
     @Bean
     @Primary
     public ConsumeMessageUseCase<SamplePayload> sampleConsumeMessageUseCase(

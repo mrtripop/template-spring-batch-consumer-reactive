@@ -1,38 +1,106 @@
 package com.template.batchconsumer.domain.model;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
-@DisplayName("Message envelope")
+@DisplayName("MessageEnvelope")
 class MessageEnvelopeTest {
+    private static final String MESSAGE_ID = "msg-1";
+    private static final String CONSUMER_ID = "sample-consumer";
+    private static final String SOURCE = "sample-events";
+    private static final String ROUTING_KEY = "order-123";
+    private static final String PAYLOAD = "payload-body";
+    private static final Instant RECEIVED_AT = Instant.parse("2026-01-01T00:00:00Z");
 
-    @Test
-    @DisplayName("exposes all fields passed to the constructor")
-    void exposesAllFieldsPassedToConstructor() {
-        // Arrange & Act
-        MessageEnvelope<String> envelope = new MessageEnvelope<>(
-                "sample-consumer", "sample-events", 2, 42L, "order-1", "payload-body");
+    @Nested
+    @DisplayName("when constructed with valid broker-neutral fields")
+    class ValidConstruction {
+        @Test
+        @DisplayName("preserves all fields and defensively copies headers and attributes")
+        void preservesAllFieldsAndDefensivelyCopiesMaps() {
+            String headerKey = "traceparent";
+            String headerValue = "00-abc";
+            String attributeKey = "kafka.partition";
+            String attributeValue = "2";
+            String mutatedKey = "mutated";
+            String mutatedValue = "after-construction";
+            Map<String, String> headers = new HashMap<>();
+            headers.put(headerKey, headerValue);
+            Map<String, String> attributes = new HashMap<>();
+            attributes.put(attributeKey, attributeValue);
 
-        // Assert
-        assertThat(envelope.consumerId()).isEqualTo("sample-consumer");
-        assertThat(envelope.topic()).isEqualTo("sample-events");
-        assertThat(envelope.partition()).isEqualTo(2);
-        assertThat(envelope.offset()).isEqualTo(42L);
-        assertThat(envelope.key()).isEqualTo("order-1");
-        assertThat(envelope.payload()).isEqualTo("payload-body");
+            MessageEnvelope<String> envelope = new MessageEnvelope<>(
+                    MESSAGE_ID, CONSUMER_ID, SOURCE, ROUTING_KEY, headers, attributes, RECEIVED_AT, PAYLOAD);
+            headers.put(mutatedKey, mutatedValue);
+            attributes.put(mutatedKey, mutatedValue);
+
+            assertThat(envelope.messageId()).isEqualTo(MESSAGE_ID);
+            assertThat(envelope.consumerId()).isEqualTo(CONSUMER_ID);
+            assertThat(envelope.source()).isEqualTo(SOURCE);
+            assertThat(envelope.routingKey()).isEqualTo(ROUTING_KEY);
+            assertThat(envelope.headers()).containsExactly(entry(headerKey, headerValue));
+            assertThat(envelope.attributes()).containsExactly(entry(attributeKey, attributeValue));
+            assertThat(envelope.receivedAt()).isEqualTo(RECEIVED_AT);
+            assertThat(envelope.payload()).isEqualTo(PAYLOAD);
+            assertThatThrownBy(() -> envelope.headers().put(mutatedKey, mutatedValue))
+                    .isInstanceOf(UnsupportedOperationException.class);
+            assertThatThrownBy(() -> envelope.attributes().put(mutatedKey, mutatedValue))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+
+        @Test
+        @DisplayName("defaults null headers and attributes to empty maps and preserves null routingKey")
+        void defaultsNullMapsToEmpty() {
+            MessageEnvelope<String> envelope = new MessageEnvelope<>(
+                    MESSAGE_ID, CONSUMER_ID, SOURCE, null, null, null, RECEIVED_AT, PAYLOAD);
+
+            assertThat(envelope.routingKey()).isNull();
+            assertThat(envelope.headers()).isEmpty();
+            assertThat(envelope.attributes()).isEmpty();
+        }
     }
 
-    @Test
-    @DisplayName("two envelopes with the same fields are equal")
-    void twoEnvelopesWithSameFieldsAreEqual() {
-        // Arrange & Act
-        MessageEnvelope<String> first = new MessageEnvelope<>("c1", "t1", 0, 1L, "k1", "p1");
-        MessageEnvelope<String> second = new MessageEnvelope<>("c1", "t1", 0, 1L, "k1", "p1");
+    @Nested
+    @DisplayName("when constructed with missing required fields")
+    class InvalidConstruction {
+        @Test
+        @DisplayName("rejects blank or null identifiers and null receivedAt or payload")
+        void rejectsMissingRequiredFields() {
+            String blankValue = "   ";
 
-        // Assert
-        assertThat(first).isEqualTo(second);
-        assertThat(first.hashCode()).isEqualTo(second.hashCode());
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    blankValue, CONSUMER_ID, SOURCE, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    null, CONSUMER_ID, SOURCE, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    MESSAGE_ID, blankValue, SOURCE, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    MESSAGE_ID, null, SOURCE, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    MESSAGE_ID, CONSUMER_ID, blankValue, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    MESSAGE_ID, CONSUMER_ID, null, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, PAYLOAD))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    MESSAGE_ID, CONSUMER_ID, SOURCE, ROUTING_KEY, Map.of(), Map.of(), null, PAYLOAD))
+                    .isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> new MessageEnvelope<>(
+                    MESSAGE_ID, CONSUMER_ID, SOURCE, ROUTING_KEY, Map.of(), Map.of(), RECEIVED_AT, null))
+                    .isInstanceOf(NullPointerException.class);
+        }
     }
 }

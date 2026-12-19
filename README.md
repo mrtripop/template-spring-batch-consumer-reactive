@@ -1,138 +1,133 @@
-# template-spring-batch-consumer-reactive
+# template-batch-consumer
 
-A reusable Spring Boot template for building **reactive Kafka consumers** with a **hexagonal
-(ports & adapters) architecture**, strictly enforced by ArchUnit. It ships with:
+Spring Boot 4.1.1 / Java 21 / Reactive **reference implementation** of the language- and broker-agnostic `template-batch-consumer` blueprint (current repository directory: `template-spring-batch-consumer-reactive`).
 
-- Lifecycle control over running Kafka listener containers (pause / resume / stop / start) via a
-  Spring Boot Actuator endpoint.
-- Micrometer metrics for message processing, retries, and dead-letter events.
-- Retry with exponential backoff and dead-letter topic (DLT) publishing, distinguishing
-  retryable vs. non-retryable failures.
-- OpenTelemetry context propagation across the reactive processing chain.
-- A single, guarded blocking bridge point between Spring Kafka's imperative delivery model and
-  the reactive processing pipeline (enforced by BlockHound).
+- Blueprint spec: [`docs/superpowers/specs/2026-12-19-broker-agnostic-consumer-template-design.md`](docs/superpowers/specs/2026-12-19-broker-agnostic-consumer-template-design.md)
+- Historical Kafka-only spec: [`docs/superpowers/specs/2026-08-29-hexagonal-kafka-consumer-template-design.md`](docs/superpowers/specs/2026-08-29-hexagonal-kafka-consumer-template-design.md)
+- Agent entrypoint & playbooks: [`AGENTS.md`](AGENTS.md) | [`docs/agent-guides/add-business-logic.md`](docs/agent-guides/add-business-logic.md) | [`docs/agent-guides/swap-broker-adapter.md`](docs/agent-guides/swap-broker-adapter.md)
 
-For the full design rationale, decision log, and task-by-task history behind this template, see
-[`docs/superpowers/specs/2026-08-29-hexagonal-kafka-consumer-template-design.md`](docs/superpowers/specs/2026-08-29-hexagonal-kafka-consumer-template-design.md).
+## What It Ships
 
-## The disposable example slice
+- Single-module Hexagonal architecture (`domain`, `application`, `adapter.in`, `adapter.out`, `config`) enforced by ArchUnit (`HexagonalArchitectureTest`, `BusinessLogicConventionsTest`).
+- Broker-neutral 8-field `MessageEnvelope<T>`: `messageId`, `consumerId`, `source`, `routingKey`, `headers` (immutable, redacted), `attributes` (immutable, broker diagnostics only), `receivedAt`, and `payload`.
+- Broker-neutral golden metrics (`MetricNames`), single Canonical Log Line per delivery attempt (`CanonicalLogFormatter`), and OpenTelemetry context propagation (`OtelContextPropagationTest`).
+- Retry with exponential backoff, Tolerant Reader Jackson 3 deserialization, poison-pill protection (`ErrorHandlingDeserializer`), and DLQ/DLT triage headers (`dlq.*`).
+- Runtime lifecycle control (`PAUSE`, `RESUME`, `STOP`, `START`) via `/actuator/consumers` and ascending graceful shutdown timeout ordering.
+- Living sample slice + sample-based scaffolding (`scripts/scaffold-consumer.sh`) and zero-dependency Conventional Commits hook (`scripts/validate-commit-msg.sh`).
 
-This template ships with a **worked example** consumer so the architecture can be seen end to
-end. When adopting this template for a real consumer, **delete or replace these classes** —
-they exist only to demonstrate the pattern:
+## Disposable Example Slice
 
-| Class | Package | Purpose in the example |
+Delete or replace these classes when adapting the template for a real consumer (keep in mind `scripts/scaffold-consumer.sh` and `ScaffoldConsumerScriptTest` copy from `sample/`):
+
+| Class | Package | Purpose |
 |---|---|---|
-| `SamplePayload` | `application.sample` | The example message payload record |
-| `SampleMessageProcessor` | `application.sample` | The example `MessageProcessor<SamplePayload>` business logic |
-| `SampleKafkaListenerAdapter` | `adapter.in.kafka` | The example `@KafkaListener` adapter (the single `.block()` bridge point) |
+| `SamplePayload` | `application.sample` | Example payload record |
+| `SampleMessageProcessor` | `application.sample` | Example `MessageProcessor<SamplePayload>` |
+| `SampleKafkaListenerAdapter` | `adapter.in.kafka` | Example `@KafkaListener` adapter (single `.block()` bridge) |
+| `SampleConsumerProperties` | `config` | Typed `@ConfigurationProperties(prefix = "consumer.sample")` |
+| `SampleFixture` | `fixture` (test) | Shared Object Mother constants/builders |
 
-Everything else — `ConsumerOrchestrationService`, the ports in `application.port.*`,
-`KafkaConsumerConfig`, `KafkaListenerLifecycleAdapter`, `ConsumerLifecycleEndpoint`, the domain
-model — is reusable template infrastructure, not example code. A new consumer is added by writing
-your own payload type, `MessageProcessor` implementation, and a listener adapter following
-`SampleKafkaListenerAdapter`'s shape, then wiring it up alongside (or in place of) the sample
-beans in `ApplicationConfig`/`KafkaConsumerConfig`.
+Everything else (`ConsumerOrchestrationService`, ports, `CanonicalLogFormatter`, `MetricNames`, `KafkaConsumerConfig`, `KafkaListenerLifecycleAdapter`, `ConsumerLifecycleEndpoint`, domain model/exceptions) is reusable template infrastructure.
 
-## Running
+## Running & Tooling
 
-This project uses a Maven wrapper — **always use `./mvnw`, never a bare `mvn`**, so the build
-uses the exact Maven version this project was set up with.
+Always use `./mvnw` (never bare `mvn`).
 
 ```bash
-# Run the full test suite (unit + ArchUnit + integration tests against a Testcontainers Kafka broker)
+# Enable Conventional Commits git hook once per clone
+git config core.hooksPath .githooks
+
+# Scaffold a new consumer slice from the living sample
+./scripts/scaffold-consumer.sh order-created
+
+# Fast local tests without Docker (includes !*$* to skip JUnit 5 @Nested classes)
+./mvnw test -Dtest='!SampleConsumerIntegrationTest,!SampleConsumerIntegrationTest$*'
+
+# Full verification gate (unit + ArchUnit + BlockHound + observability + script smoke tests + Testcontainers Kafka)
 ./mvnw test
 
-# Start a local Kafka broker for manual/local running of the app
-docker compose up
-
-# Run the application itself (expects Kafka reachable at $KAFKA_BOOTSTRAP_SERVERS, default localhost:9092)
+# Run local Kafka and the app (Spring Boot does not auto-load .env)
+cp .env.example .env
+set -a && source .env && set +a
+docker compose up -d
 ./mvnw spring-boot:run
 ```
 
-The integration test suite (`SampleConsumerIntegrationTest`) requires Docker and spins up a real
-Kafka broker via Testcontainers; it is slower than the unit tests (expect roughly 30-90+ seconds).
+`SampleConsumerIntegrationTest` requires Docker and spins up `apache/kafka:3.9.0` via Testcontainers (expect ~30–90+ seconds).
 
-## Operational control: `/actuator/consumers`
-
-The template exposes a custom Spring Boot Actuator endpoint for controlling running Kafka
-listener containers at runtime, without redeploying:
+## Operational Control: `/actuator/consumers`
 
 | Method | Path | Effect |
 |---|---|---|
-| `GET` | `/actuator/consumers` | List the status of every registered consumer |
-| `GET` | `/actuator/consumers/{consumerId}` | Get the status of one consumer |
-| `POST` | `/actuator/consumers/{consumerId}/{action}` | Apply an action: `PAUSE`, `RESUME`, `STOP`, or `START` |
+| `GET` | `/actuator/consumers` | List status of every registered consumer |
+| `GET` | `/actuator/consumers/{consumerId}` | Get status of one consumer (`404` if unknown) |
+| `POST` | `/actuator/consumers/{consumerId}/{action}` | Apply `PAUSE`, `RESUME`, `STOP`, or `START` (`404` if unknown) |
 
-An unknown `consumerId` returns HTTP `404` (not `500`) on both the read and write operations.
-
-### Security caveat — read before deploying anywhere
-
-> **The `/actuator/consumers` write operations (PAUSE / STOP / RESUME / START) are exposed with
-> NO authentication in this template.** Anyone who can reach the actuator port can pause or stop
-> your consumers. This was a deliberate scope decision for this template — adding Spring Security
-> was explicitly out of scope here — but it **must** be addressed before any real deployment.
->
-> At minimum, before deploying:
-> - Isolate the actuator port with `management.server.port` (a different port than the main
->   application, firewalled off from public access), and/or
-> - Secure the actuator endpoints with authentication/authorization (e.g. Spring Security with a
->   role restricted to operators).
+> **Security caveat:** `/actuator/consumers` write operations are exposed with **no authentication** in this template. Before any real deployment, isolate the actuator port with `management.server.port` on an internal network and/or protect endpoints with authentication/authorization (e.g., Spring Security restricted to operators).
 
 ## Metrics
 
-The template emits the following Micrometer metrics, all tagged with `consumer` (the consumer
-id, e.g. `sample-consumer`):
+All emitted metrics use constants from `MetricNames` and only allowed low-cardinality tags (`consumer`, `broker`, `outcome`), enforced by `ObservabilityContractTest`:
 
 | Metric | Tags | Meaning |
 |---|---|---|
-| `consumer.messages.processed` | `consumer`, `outcome` | Counter incremented per delivery attempt outcome (`SUCCESS`, `RETRYABLE_FAILURE`, `NON_RETRYABLE_FAILURE`) |
-| `consumer.processing.duration` | `consumer` | Timer for how long each processing attempt took |
-| `consumer.messages.retried` | `consumer` | Counter incremented once per retry attempt |
-| `consumer.messages.dlt` | `consumer` | Counter incremented once per message published to the dead-letter topic |
+| `consumer.messages.processed` | `consumer`, `broker`, `outcome` | Counter incremented once per delivery attempt (`SUCCESS`, `RETRYABLE_FAILURE`, `NON_RETRYABLE_FAILURE`) |
+| `consumer.processing.duration` | `consumer`, `broker` | Timer for each processing attempt |
+| `consumer.messages.retried` | `consumer`, `broker` | Counter incremented once per broker retry attempt |
+| `consumer.messages.dead_letter` | `consumer`, `broker` | Counter incremented once per message routed to DLQ/DLT |
 
-**Note:** `consumer.messages.processed` counts *delivery attempts*, not unique messages — a
-message that fails, gets retried, and eventually lands in the DLT increments this counter once
-per attempt (including the eventual failure), not once overall. See "Retry/DLT semantics" below
-for why a single message can be delivered more than once.
+`consumer.messages.processed` counts **delivery attempts**, not unique messages. For ETL/bulk-write opt-in services, the blueprint reserves `consumer.batch.size` and `consumer.batch.duration` (not emitted by the single-message sample).
 
-## The single-`.block()` invariant
+## Canonical Log Lines
 
-Everything downstream of the Kafka listener is reactive (`Mono`/`Flux`) end to end. The **only**
-place a blocking call is allowed in the whole reactive chain is the single, outermost bridge point
-where Spring Kafka's imperative `@KafkaListener` delivery model hands off into the reactive
-pipeline: `SampleKafkaListenerAdapter.onMessage`, which calls `.block(BLOCK_TIMEOUT)` exactly
-once. This invariant is enforced automatically by `BlockHoundGuardTest` (via BlockHound), which
-fails the build if a blocking call sneaks into a non-blocking scheduler anywhere else in the
-chain.
+`ConsumerOrchestrationService` emits **exactly one** wide `camelCase` JSON log line at the completion of each delivery attempt (`SUCCESS` -> `INFO`, `RETRYABLE_FAILURE` -> `WARN`, `NON_RETRYABLE_FAILURE` -> `ERROR`):
 
-## Retry / DLT semantics
+```json
+{"canonical":true,"consumerId":"sample-consumer","broker":"kafka","source":"sample-events","messageId":"sample-events-2-10482","routingKey":"ORD-2026-9042","outcome":"RETRYABLE_FAILURE","durationMs":312,"errorType":"RetryableProcessingException","errorMessage":"downstream unavailable","attrs":{"kafka.partition":"2","kafka.offset":"10482"}}
+```
 
-Failures are handled by Spring Kafka's `DefaultErrorHandler` configured with an exponential
-backoff (`consumer.sample.retry.*` in `application.yml`):
+Raw payloads and headers are excluded from canonical logs (`ObservabilityContractTest`). `MessageProcessor` implementations must not instantiate loggers via `LoggerFactory` (`BusinessLogicConventionsTest`).
+
+## The Single-`.block()` Invariant
+
+Everything downstream of the Kafka listener is reactive (`Mono`). The only allowed blocking handoff is `SampleKafkaListenerAdapter.onMessage`, calling `.block(blockTimeout)` once to bridge Spring Kafka's imperative listener thread. `BlockHoundGuardTest` enforces that blocking calls on non-blocking schedulers fail tests.
+
+## Retry, DLQ/DLT, Tolerant Reader & Graceful Shutdown
+
+Configuration lives under `consumer.sample.*` in `src/main/resources/application.yml`:
 
 ```yaml
+server:
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 25s
+
 consumer:
   sample:
+    id: sample-consumer
+    broker: kafka
+    source: sample-events
+    concurrency: 3
+    block-timeout-ms: 20000
+    auto-offset-reset: earliest
     retry:
-      max-attempts: 3          # retries AFTER the first delivery — 4 total deliveries, not 3
+      max-attempts: 3          # retries AFTER the first delivery — 4 total deliveries
       initial-interval-ms: 1000
       multiplier: 2.0
       max-interval-ms: 10000
 ```
 
-- `max-attempts: 3` means **3 retries after the first delivery attempt** — 4 total deliveries
-  before the message is given up on, not 3 total attempts. Backoff between attempts follows the
-  configured multiplier (1s, 2s, 4s, ...) up to `max-interval-ms`.
-- Once retries are exhausted (or immediately, for a non-retryable failure), the message is
-  published to a dead-letter topic via `DeadLetterPublishingRecoverer`. By convention the DLT is
-  the source topic name with a `-dlt` suffix (e.g. `sample-events` -> `sample-events-dlt`).
-- Throwing `NonRetryableProcessingException` from a `MessageProcessor` skips retries entirely and
-  routes the message straight to the DLT on the first failure — use it for failures that will
-  never succeed on retry (e.g. malformed business data), as opposed to transient failures
-  (network blips, downstream outages) that should use the default retryable path.
-- Malformed message payloads (values that don't deserialize as the expected type — a classic
-  Kafka "poison pill") are handled the same way: `ErrorHandlingDeserializer` wraps the value
-  deserializer so a deserialization failure surfaces as a normal error through this same
-  error-handling/DLT path, instead of crashing the consumer's poll loop and wedging it on that
-  offset forever.
+- **Retry vs. DLQ/DLT**: `RetryableProcessingException` (and unhandled errors) retry with exponential backoff up to `max-attempts` retries (4 total deliveries for `max-attempts: 3`), then publish via `DeadLetterPublishingRecoverer` to `{source}-dlt` (Kafka org suffix; blueprint default is `{source}-dlq`, e.g. `sample-events` -> `sample-events-dlt`). `NonRetryableProcessingException` skips retries and routes straight to the DLT.
+- **DLQ triage headers**: `KafkaConsumerConfig` attaches `dlq.original-source`, `dlq.consumer-id`, `dlq.error-type` (unwrapping listener/timestamp wrappers while keeping `DeserializationException`), and `dlq.failed-at` (UTC ISO-8601), while preserving `traceparent`.
+- **Tolerant Reader & poison-pill safety**: `JsonMapper` disables `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` so additive upstream fields do not cause DLQ storms; `ErrorHandlingDeserializer` wraps the Jackson 3 deserializer so malformed payloads flow into the normal error-handler/DLT path instead of wedging the partition.
+- **Sensitive header redaction**: `SampleKafkaListenerAdapter` strips `authorization`, `x-api-key`, `cookie`, `set-cookie`, and `sasl.jaas.config` (case-insensitive) before populating `MessageEnvelope.headers`.
+- **Graceful shutdown timeout chain**: `block-timeout-ms` (`20s`) < container `shutdownTimeout` (`22s`, `blockTimeoutMs + 2000ms`) < `spring.lifecycle.timeout-per-shutdown-phase` (`25s`) < typical Kubernetes `terminationGracePeriodSeconds` (`30s`).
+
+## Secrets Hygiene
+
+- Never commit real credentials, tokens, certificates, or private keys. `.gitignore` ignores `.env`, `.env.local`, `*.pem`, `*.key`, `*.jks`, and `*.p12`.
+- Use `.env.example` (non-secret placeholders only) for local overrides and inject production values at runtime via environment variables or an external secret store (Vault, AWS/GCP Secret Manager, External Secrets).
+- Prefer short-lived, auto-refreshing credentials (`OIDC/STS`, Kafka `OAUTHBEARER`, Vault dynamic leases, short-lived mTLS) over static passwords or API keys.
+- Run secret scanning (e.g., `gitleaks`) in pre-commit/CI.

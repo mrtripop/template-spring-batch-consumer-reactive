@@ -3,3 +3,9 @@ target/
 .idea/
 *.iml
 .DS_Store
+.env
+.env.local
+*.pem
+*.key
+*.jks
+*.p12

@@ -6,9 +6,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "consumer.sample")
 public record SampleConsumerProperties(
         String id,
-        String topic,
+        @DefaultValue("kafka") String broker,
+        String source,
         int concurrency,
-        @DefaultValue("30000") long blockTimeoutMs,
+        @DefaultValue("20000") long blockTimeoutMs,
         @DefaultValue("earliest") String autoOffsetReset,
         Retry retry) {
 
