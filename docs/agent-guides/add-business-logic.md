@@ -21,7 +21,7 @@ The script copies and renames the living sample into 6 files (`<pkg>` strips hyp
 
 Notes:
 - `consumerProperties()` is stripped from `<Pascal>Fixture.java` until `<Pascal>ConsumerProperties` exists.
-- The script refuses to overwrite existing files and stages output atomically; pass `--root <dir>` to dry-run against a copy.
+- The script refuses to overwrite existing files and stages output atomically; pass `--root <dir>` to run against a temp copy.
 
 ## 2. Define payload and outbound ports
 
@@ -50,7 +50,7 @@ Implement `com.template.batchconsumer.application.port.in.MessageProcessor<<Pasc
 3. **`KafkaConsumerConfig.java`**:
    - Add `<Pascal>ConsumerProperties.class` to `@EnableConfigurationProperties`.
    - Register `<camel>ConsumerFactory` using Jackson 3 `tools.jackson.databind.json.JsonMapper` with `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` disabled (Tolerant Reader), `JacksonJsonDeserializer<<Pascal>Payload>` with `addTrustedPackages(...)`, wrapped in `ErrorHandlingDeserializer`.
-   - Register a **dedicated** `DefaultErrorHandler` bean tagged with this consumer's `properties.id()` and `properties.broker()` on `MetricNames.MESSAGES_RETRIED` and `MetricNames.MESSAGES_DEAD_LETTER`, configured with `DeadLetterPublishingRecoverer` attaching `dlq.original-source`, `dlq.consumer-id`, `dlq.error-type`, and `dlq.failed-at` (plus `addNotRetryableExceptions(NonRetryableProcessingException.class)`). Reusing another consumer's error handler mislabels metrics and `dlq.consumer-id`.
+   - Register a **dedicated** `DefaultErrorHandler` bean tagged with this consumer's `properties.id()` and `properties.broker()` on `MetricNames.MESSAGES_RETRIED` and `MetricNames.MESSAGES_DEAD_LETTER`, configured with `DeadLetterPublishingRecoverer` attaching `dlq.original-source`, `dlq.consumer-id`, `dlq.error-type`, and `dlq.failed-at` (plus `addNotRetryableExceptions(NonRetryableProcessingException.class)`). Reusing another consumer's error handler mislabels metrics and `dlq.consumer-id`. Once a second `DefaultErrorHandler` bean exists, inject by matching bean/parameter name or `@Qualifier` on both container factories to avoid ambiguous autowiring.
    - Register `<camel>KafkaListenerContainerFactory` referencing the dedicated error handler and setting `shutdownTimeout` to `properties.blockTimeoutMs() + SHUTDOWN_HEADROOM_MS` (`2_000L`).
 4. **`src/main/resources/application.yml`**: add `consumer.<feature>` matching `SampleConsumerProperties`:
 
@@ -72,14 +72,14 @@ Implement `com.template.batchconsumer.application.port.in.MessageProcessor<<Pasc
 
    Keep the shutdown budget ascending: `block-timeout-ms` (`20s`) < container `shutdownTimeout` (`22s`) < `spring.lifecycle.timeout-per-shutdown-phase` (`25s`) < Kubernetes `terminationGracePeriodSeconds` (`30s`).
 
-*Replacing the sample slice:* delete `SamplePayload`, `SampleMessageProcessor`, `SampleKafkaListenerAdapter`, `SampleConsumerProperties`, their tests, and `SampleFixture` only after wiring your real consumer — note that `scripts/scaffold-consumer.sh` and `ScaffoldConsumerScriptTest` read from `sample/`, so update or remove them together if you drop `sample/`.
+*Replacing the sample slice:* delete `SamplePayload`, `SampleMessageProcessor`, `SampleKafkaListenerAdapter`, `SampleConsumerProperties`, their tests, and `SampleFixture` only after wiring your real consumer — update callers and tests referencing `Sample*` and `SampleFixture` (`ApplicationConfig`, `KafkaConsumerConfig`, `SampleConsumerIntegrationTest`, `KafkaConsumerConfigTest`, `ConsumerOrchestrationServiceTest`, `KafkaListenerLifecycleAdapterTest`, `ObservabilityContractTest`, `OtelContextPropagationTest`), and note that `scripts/scaffold-consumer.sh` and `ScaffoldConsumerScriptTest` read from `sample/`, so update or remove them together if you drop `sample/`.
 
 ## 5. Write tests
 
 Follow the conventions in `CLAUDE.md`:
 - `@DisplayName` on classes and methods (business language), `@Nested` scenario groups, explicit `// Arrange` / `// Act` / `// Assert` comments, imports instead of inline FQCNs, and shared `<Pascal>Fixture` constants/builders (no literals repeated across Arrange/Act and Assert).
 - Unit tests: cover `SUCCESS`, `RetryableProcessingException`, `NonRetryableProcessingException`, and idempotency in `<Pascal>MessageProcessorTest`; cover `MessageEnvelope` mapping, `message-id` fallback, sensitive header redaction, and `kafka.partition`/`kafka.offset` attributes in `<Pascal>KafkaListenerAdapterTest`.
-- Integration test: add or update a Testcontainers Kafka test modeled on `SampleConsumerIntegrationTest` (success, retry exhaustion to `{source}-dlt`, immediate non-retryable DLT with `dlq.*` headers, poison-pill deserialization).
+- Integration test: add or update a Testcontainers Kafka test modeled on `SampleConsumerIntegrationTest` (success, retry exhaustion to `{source}-dlt`, and immediate non-retryable DLT with `dlq.*` triage headers). Poison-pill / `DeserializationException` handling is covered by unit tests in `KafkaConsumerConfigTest`; add a poison-pill integration test case in your real service.
 
 ## 6. Verify
 

@@ -20,7 +20,7 @@ Do not modify these packages when swapping brokers:
 
 - Map each native broker record to the 8-field immutable `MessageEnvelope<T>`.
 - Strip sensitive transport headers case-insensitively before building `headers` (matching `SampleKafkaListenerAdapter.SENSITIVE_HEADERS`: `authorization`, `x-api-key`, `cookie`, `set-cookie`, `sasl.jaas.config`).
-- Extract W3C `traceparent` / `tracestate` at the adapter edge and open the `CONSUMER` span so context propagates across reactive hops (`OtelContextPropagationTest`).
+- Extract W3C `traceparent` / `tracestate` at the adapter edge and open the `CONSUMER` span so context propagates across reactive hops (`OtelContextPropagationTest`). Note: OpenTelemetry dependencies are currently `test`-scoped in `pom.xml`, so enabling live OTel tracing in a real adapter requires adding runtime OTel/tracing dependencies (with explicit approval).
 - Invoke `ConsumeMessageUseCase.consume(envelope)`. If the broker listener API is imperative, keep a single outermost `.block(blockTimeout)` handoff; if reactive, return the `Mono` directly without blocking.
 - Map outcomes and deserialization failures to the broker's native retry/DLQ mechanism (tables below).
 - Attach standard DLQ triage headers (`dlq.original-source`, `dlq.consumer-id`, `dlq.error-type`, `dlq.failed-at`) and preserve `traceparent`.
@@ -76,7 +76,7 @@ Do not modify these packages when swapping brokers:
 
 Prefer ephemeral, auto-refreshing credentials injected at runtime (never committed):
 
-- **Kafka**: SASL `OAUTHBEARER` token refresh callback (using env-configured `KAFKA_SASL_MECHANISM` / `KAFKA_OAUTH_TOKEN_ENDPOINT`), or short-lived mTLS keystores rotated in-process.
+- **Kafka**: SASL `OAUTHBEARER` token refresh callback (only `KAFKA_BOOTSTRAP_SERVERS` is currently wired in `application.yml`; `KAFKA_SASL_MECHANISM`, `KAFKA_OAUTH_TOKEN_ENDPOINT`, and `BROKER_PASSWORD` in `.env.example` are unreferenced placeholders to wire when enabling broker auth), or short-lived mTLS keystores rotated in-process.
 - **AWS SQS**: AWS STS / IRSA workload identity (`DefaultCredentialsProvider` refreshes before expiry).
 - **RabbitMQ / Kafka (static fallback)**: HashiCorp Vault dynamic leased credentials or Kubernetes External Secrets with in-process refresh so pods rotate without restarts or dropped in-flight messages.
 

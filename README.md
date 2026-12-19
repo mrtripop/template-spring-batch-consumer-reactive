@@ -46,8 +46,9 @@ git config core.hooksPath .githooks
 # Full verification gate (unit + ArchUnit + BlockHound + observability + script smoke tests + Testcontainers Kafka)
 ./mvnw test
 
-# Run local Kafka and the app
+# Run local Kafka and the app (Spring Boot does not auto-load .env)
 cp .env.example .env
+set -a && source .env && set +a
 docker compose up -d
 ./mvnw spring-boot:run
 ```

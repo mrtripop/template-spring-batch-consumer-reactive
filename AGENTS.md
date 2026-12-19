@@ -46,7 +46,7 @@ Spring Boot 4.1.1 / Java 21 / Reactive reference implementation of the language-
 
 - Long-lived branches: `main` (releases) and `develop` (integration). Never commit or force-push directly to `main`, `master`, or `develop`.
 - Branch from `develop` as `feature/<kebab-case>` (or `release/<semver>`); branch hotfixes from `main` as `hotfix/<kebab-case>`.
-- Commit subject format: `<type>(<optional-scope>)<!>: <summary>` (summary starts with non-whitespace, 2–100 chars; scope uses lowercase alphanumeric plus `._/-`; `Merge ` and `Revert ` subjects allowed).
+- Commit subject format: `<type>(<optional-scope>)<!>: <summary>` (summary starts with non-whitespace, 2–100 chars; scope starts with ASCII lowercase alphanumeric followed by ASCII lowercase alphanumeric or `._/-`; `Merge ` and `Revert ` subjects allowed).
 - Allowed types: `feat|fix|refactor|test|docs|chore|perf|ci|build`.
 - Enable the local hook once per clone:
 
@@ -67,8 +67,8 @@ Spring Boot 4.1.1 / Java 21 / Reactive reference implementation of the language-
    - All types in `domain.model` are immutable (Java records or only `final` non-static declared fields).
 4. **Single Canonical Log Line** (`ObservabilityContractTest`): `ConsumerOrchestrationService` emits exactly 1 `camelCase` JSON line per delivery attempt (`INFO` on `SUCCESS`, `WARN` on `RETRYABLE_FAILURE`, `ERROR` on `NON_RETRYABLE_FAILURE`). Never log raw payload or headers/secrets.
 5. **Low-cardinality metrics** (`ObservabilityContractTest`): use `MetricNames` constants (`consumer.messages.processed`, `consumer.processing.duration`, `consumer.messages.retried`, `consumer.messages.dead_letter`) with only `MetricNames.ALLOWED_TAGS` (`consumer`, `broker`, `outcome`).
-6. **Single blocking bridge** (`BlockHoundGuardTest`): `SampleKafkaListenerAdapter.onMessage` holds the sole `.block(blockTimeout)` handoff; downstream code stays non-blocking reactive (`Mono`).
-7. **Secrets hygiene**: zero committed secrets, tokens, or private keys; copy `.env.example` to ignored `.env` for local overrides. Prefer short-lived auto-refreshing credentials (`OIDC/STS`, `OAUTHBEARER`, Vault dynamic leases, short-lived mTLS) and runtime-only injection. Run secret scanning (e.g., `gitleaks`) in pre-commit/CI.
+6. **Single blocking bridge**: by convention `SampleKafkaListenerAdapter.onMessage` holds the sole `.block(blockTimeout)` handoff and downstream code stays non-blocking reactive (`Mono`); `BlockHoundGuardTest` verifies BlockHound detects blocking calls on non-blocking schedulers.
+7. **Secrets hygiene**: zero committed secrets, tokens, or private keys; copy `.env.example` to ignored `.env` for local overrides and source/export it into the shell (`set -a && source .env && set +a`), as Spring Boot does not auto-load `.env`. Prefer short-lived auto-refreshing credentials (`OIDC/STS`, `OAUTHBEARER`, Vault dynamic leases, short-lived mTLS) and runtime-only injection. Run secret scanning (e.g., `gitleaks`) in pre-commit/CI.
 8. **Build & dependency hygiene**: always run `./mvnw` (never bare `mvn`). Never add new dependencies without explicit human approval.
 9. **Ops endpoint security**: `/actuator/consumers` write actions ship unauthenticated; isolate `management.server.port` and/or add auth before real deployment.
 
