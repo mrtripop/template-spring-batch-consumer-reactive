@@ -21,6 +21,9 @@ import java.util.Map;
 @Component
 public class SampleKafkaListenerAdapter {
 
+    static final String ATTR_KAFKA_PARTITION = "kafka.partition";
+    static final String ATTR_KAFKA_OFFSET = "kafka.offset";
+
     private final ConsumeMessageUseCase<SamplePayload> consumeMessageUseCase;
     private final String consumerId;
     private final Duration blockTimeout;
@@ -52,8 +55,8 @@ public class SampleKafkaListenerAdapter {
                 record.key(),
                 Map.of(),
                 Map.of(
-                        "kafka.partition", String.valueOf(record.partition()),
-                        "kafka.offset", String.valueOf(record.offset())),
+                        ATTR_KAFKA_PARTITION, String.valueOf(record.partition()),
+                        ATTR_KAFKA_OFFSET, String.valueOf(record.offset())),
                 Instant.now(),
                 record.value());
     }

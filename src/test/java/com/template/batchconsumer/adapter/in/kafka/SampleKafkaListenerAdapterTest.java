@@ -42,8 +42,8 @@ class SampleKafkaListenerAdapterTest {
         assertThat(envelope.routingKey()).isEqualTo(key);
         assertThat(envelope.headers()).isEmpty();
         assertThat(envelope.attributes())
-                .containsEntry("kafka.partition", String.valueOf(partition))
-                .containsEntry("kafka.offset", String.valueOf(offset));
+                .containsEntry(SampleKafkaListenerAdapter.ATTR_KAFKA_PARTITION, String.valueOf(partition))
+                .containsEntry(SampleKafkaListenerAdapter.ATTR_KAFKA_OFFSET, String.valueOf(offset));
         assertThat(envelope.receivedAt()).isNotNull();
         assertThat(envelope.payload()).isEqualTo(payload);
     }
