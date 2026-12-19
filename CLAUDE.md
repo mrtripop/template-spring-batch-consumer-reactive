@@ -2,6 +2,8 @@
 
 Guidance for Claude Code working in this repository.
 
+For repository layout, naming conventions, Gitflow/commit rules, architectural invariants, and step-by-step recipes, read [`AGENTS.md`](AGENTS.md), [`docs/agent-guides/add-business-logic.md`](docs/agent-guides/add-business-logic.md), and [`docs/agent-guides/swap-broker-adapter.md`](docs/agent-guides/swap-broker-adapter.md) first.
+
 ## Review split: mechanical vs. architectural
 
 The human reviewer on this project reviews **architecture and functional/
