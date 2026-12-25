@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("Local HTTP credential adapter")
 class LocalHttpCredentialAdapterTest {
@@ -138,6 +139,23 @@ class LocalHttpCredentialAdapterTest {
                 long delayMs = LocalHttpCredentialAdapter.computePreRefreshDelayMs(
                         ttlMs, REFRESH_AT_TTL_FRACTION, JITTER_FRACTION);
                 assertThat(delayMs).isBetween(72_000L, 88_000L);
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("secret name validation")
+    class SecretNameValidation {
+        @Test
+        @DisplayName("rejects path traversal and query injection characters in secret names")
+        void rejectsUnsafeSecretNames() {
+            // Arrange
+            List<String> unsafeNames = List.of("../admin", "db?token=1", "db#frag", "a/b", " ");
+
+            // Act & Assert
+            for (String unsafeName : unsafeNames) {
+                assertThatThrownBy(() -> adapter.current(unsafeName))
+                        .isInstanceOf(IllegalArgumentException.class);
             }
         }
     }

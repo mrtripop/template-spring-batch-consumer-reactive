@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("Mounted file credential adapter")
 class MountedFileCredentialAdapterTest {
@@ -136,6 +137,23 @@ class MountedFileCredentialAdapterTest {
                     MetricNames.TAG_BROKER, SampleFixture.BROKER,
                     MetricNames.TAG_OUTCOME, MetricNames.OUTCOME_FAILURE).count();
             assertThat(failures).isEqualTo(1.0);
+        }
+    }
+
+    @Nested
+    @DisplayName("secret name validation")
+    class SecretNameValidation {
+        @Test
+        @DisplayName("rejects path traversal and invalid path characters in secret names")
+        void rejectsUnsafeSecretNames() {
+            // Arrange
+            List<String> unsafeNames = List.of("../etc", "dir/secret", "dir\\secret", "secret?x=1", "");
+
+            // Act & Assert
+            for (String unsafeName : unsafeNames) {
+                assertThatThrownBy(() -> adapter.current(unsafeName))
+                        .isInstanceOf(IllegalArgumentException.class);
+            }
         }
     }
 

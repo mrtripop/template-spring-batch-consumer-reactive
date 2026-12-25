@@ -88,6 +88,7 @@ class KafkaCredentialRotationCoordinatorTest {
 
                 // Assert
                 assertThat(completed).isTrue();
+                verify(providerPort, Mockito.atLeast(2)).current(CredentialFixture.SECRET_NAME_BROKER);
                 InOrder order = inOrder(lifecycleControlPort, brokerConfigUpdater);
                 order.verify(lifecycleControlPort).stop(SampleFixture.CONSUMER_ID);
                 order.verify(brokerConfigUpdater).accept(v2);

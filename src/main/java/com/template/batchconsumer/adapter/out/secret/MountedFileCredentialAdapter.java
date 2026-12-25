@@ -84,7 +84,7 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
 
     @Override
     public Mono<CredentialLease> current(String secretName) {
-        validateSecretName(secretName);
+        SecretAdapterConstants.validateSecretName(secretName);
         return Mono.defer(() -> {
             AtomicReference<CredentialLease> ref = cache.get(secretName);
             CredentialLease existing = ref == null ? null : ref.get();
@@ -97,7 +97,7 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
 
     @Override
     public Mono<CredentialLease> forceRefresh(String secretName) {
-        validateSecretName(secretName);
+        SecretAdapterConstants.validateSecretName(secretName);
         return Mono.defer(() -> {
             Instant now = clock.instant();
             Instant lastAttempt = lastRefreshAttempt.get(secretName);
@@ -114,7 +114,7 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
 
     @Override
     public Flux<CredentialRotationEvent> rotations(String secretName) {
-        validateSecretName(secretName);
+        SecretAdapterConstants.validateSecretName(secretName);
         return rotationSink.asFlux()
                 .filter(event -> event.secretName().equals(secretName));
     }
@@ -253,12 +253,5 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
                 MetricNames.TAG_BROKER, broker,
                 MetricNames.TAG_OUTCOME, outcome)
                 .increment();
-    }
-
-    private static void validateSecretName(String secretName) {
-        if (secretName == null || secretName.isBlank()
-                || secretName.contains("..") || secretName.contains("/") || secretName.contains("\\")) {
-            throw new IllegalArgumentException("Invalid secretName: " + secretName);
-        }
     }
 }

@@ -48,6 +48,12 @@ public final class KafkaCredentialRotationCoordinator implements AutoCloseable {
     }
 
     public void start() {
+        // Prime the initial lease so file polling and HTTP TTL scheduling begin tracking the broker secret.
+        credentialProviderPort.current(brokerSecretName)
+                .subscribe(
+                        ignored -> { },
+                        error -> log.warn("Initial broker credential prime failed for consumerId={}: {}",
+                                consumerId, error.getClass().getSimpleName()));
         Disposable next = credentialProviderPort.rotations(brokerSecretName)
                 // Serialize recycles so overlapping secret swaps never race on container stop/start.
                 .concatMap(event -> recycleOnce())
