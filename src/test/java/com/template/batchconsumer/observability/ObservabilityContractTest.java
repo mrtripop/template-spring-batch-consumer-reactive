@@ -231,6 +231,24 @@ class ObservabilityContractTest {
         }
 
         @Test
+        @DisplayName("anonymous exception falls back to binary class name for errorType")
+        void anonymousExceptionFallsBackToClassName() {
+            RuntimeException failure = new RuntimeException("anonymous failure") {
+            };
+            MessageEnvelope<String> envelope = envelope("m-anon", ROUTING_KEY, Map.of(), Map.of(), "ok");
+            when(messageProcessor.process(envelope)).thenReturn(Mono.error(failure));
+
+            StepVerifier.create(service.consume(envelope))
+                    .expectErrorMatches(error -> error == failure)
+                    .verify();
+
+            assertThat(logAppender.list).hasSize(1);
+            JsonNode json = JSON_MAPPER.readTree(logAppender.list.get(0).getFormattedMessage());
+            assertThat(json.get(CanonicalLogFormatter.FIELD_ERROR_TYPE).asString())
+                    .isEqualTo(failure.getClass().getName());
+        }
+
+        @Test
         @DisplayName("canonical log line never includes raw payload or headers")
         void canonicalLogLineExcludesPayloadAndHeaders() {
             Map<String, String> headers = Map.of(SECRET_HEADER_KEY, SECRET_HEADER_VALUE);
