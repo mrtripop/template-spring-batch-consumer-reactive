@@ -22,20 +22,22 @@ class ConsumerLifecycleEndpointHttpTest {
     private static final String CONSUMERS_PATH = "/actuator/consumers";
     private static final String HEALTH_LIVENESS_PATH = "/actuator/health/liveness";
     private static final String HEALTH_READINESS_PATH = "/actuator/health/readiness";
+    private static final String STATUS_JSON_PATH = "$.status";
+    private static final String STATUS_UP = "UP";
 
     @LocalServerPort
-    private int appPort;
+    private int applicationPort;
 
     @LocalManagementPort
     private int managementPort;
 
-    private WebTestClient appClient;
+    private WebTestClient applicationClient;
     private WebTestClient managementClient;
 
     @BeforeEach
     void setUp() {
-        appClient = WebTestClient.bindToServer()
-                .baseUrl("http://localhost:" + appPort)
+        applicationClient = WebTestClient.bindToServer()
+                .baseUrl("http://localhost:" + applicationPort)
                 .build();
         managementClient = WebTestClient.bindToServer()
                 .baseUrl("http://localhost:" + managementPort)
@@ -71,7 +73,9 @@ class ConsumerLifecycleEndpointHttpTest {
         @Test
         @DisplayName("POST an action for a known consumer returns 200")
         void postActionOverHttpReturnsOk() {
-            managementClient.post().uri(CONSUMERS_PATH + "/{id}/{action}", SampleFixture.CONSUMER_ID, "RESUME")
+            managementClient.post()
+                    .uri(CONSUMERS_PATH + "/{id}/{action}",
+                            SampleFixture.CONSUMER_ID, ConsumerLifecycleEndpoint.Action.RESUME.name())
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("{}")
                     .exchange()
@@ -89,7 +93,9 @@ class ConsumerLifecycleEndpointHttpTest {
         @Test
         @DisplayName("POST an action for an unknown consumer returns 404")
         void postActionForUnknownConsumerIdReturnsNotFound() {
-            managementClient.post().uri(CONSUMERS_PATH + "/{id}/{action}", SampleFixture.UNKNOWN_CONSUMER_ID, "PAUSE")
+            managementClient.post()
+                    .uri(CONSUMERS_PATH + "/{id}/{action}",
+                            SampleFixture.UNKNOWN_CONSUMER_ID, ConsumerLifecycleEndpoint.Action.PAUSE.name())
                     .contentType(MediaType.APPLICATION_JSON)
                     .bodyValue("{}")
                     .exchange()
@@ -104,9 +110,9 @@ class ConsumerLifecycleEndpointHttpTest {
         @Test
         @DisplayName("actuator endpoints are not exposed on the application port")
         void actuatorIsNotExposedOnApplicationPort() {
-            assertThat(managementPort).isNotEqualTo(appPort);
+            assertThat(managementPort).isNotEqualTo(applicationPort);
 
-            appClient.get().uri(CONSUMERS_PATH)
+            applicationClient.get().uri(CONSUMERS_PATH)
                     .exchange()
                     .expectStatus().isNotFound();
         }
@@ -118,7 +124,7 @@ class ConsumerLifecycleEndpointHttpTest {
                     .exchange()
                     .expectStatus().isOk()
                     .expectBody()
-                    .jsonPath("$.status").isEqualTo("UP");
+                    .jsonPath(STATUS_JSON_PATH).isEqualTo(STATUS_UP);
         }
 
         @Test
@@ -128,7 +134,7 @@ class ConsumerLifecycleEndpointHttpTest {
                     .exchange()
                     .expectStatus().isOk()
                     .expectBody()
-                    .jsonPath("$.status").isEqualTo("UP");
+                    .jsonPath(STATUS_JSON_PATH).isEqualTo(STATUS_UP);
         }
     }
 }
