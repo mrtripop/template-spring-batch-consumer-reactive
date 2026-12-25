@@ -3,7 +3,14 @@
 .githooks
 .idea
 .claude
-.env
+.env*
+.DS_Store
+*.iml
+*.pem
+*.key
+*.jks
+*.p12
+mvnw.cmd
 docs
 scripts
 target
