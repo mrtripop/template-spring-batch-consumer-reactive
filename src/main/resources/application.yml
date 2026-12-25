@@ -22,6 +22,23 @@ consumer:
       initial-interval-ms: 1000
       multiplier: 2.0
       max-interval-ms: 10000
+  credentials:
+    mode: ${CREDENTIALS_MODE:none}
+    broker-secret-name: ${CREDENTIALS_BROKER_SECRET_NAME:broker}
+    broker-recycle-on-rotation: true
+    file:
+      base-dir: ${CREDENTIALS_FILE_BASE_DIR:/var/run/secrets/consumer}
+      poll-interval-ms: 30000
+      jitter-fraction: 0.1
+      force-refresh-cooldown-ms: 1000
+    http:
+      base-url: ${CREDENTIALS_HTTP_BASE_URL:http://127.0.0.1:8200}
+      path-template: ${CREDENTIALS_HTTP_PATH_TEMPLATE:/v1/secret/data/{name}}
+      default-ttl-ms: 300000
+      refresh-at-ttl-fraction: 0.8
+      jitter-fraction: 0.1
+      force-refresh-cooldown-ms: 1000
+      request-timeout-ms: 5000
 
 management:
   server:

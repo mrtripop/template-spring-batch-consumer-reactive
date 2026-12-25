@@ -74,11 +74,11 @@ Do not modify these packages when swapping brokers:
 
 ### Short-lived credential refresh
 
-Prefer ephemeral, auto-refreshing credentials injected at runtime (never committed):
+Prefer ephemeral, auto-refreshing credentials injected at runtime via `CredentialProviderPort` (`consumer.credentials.mode=file|http`) with zero vendor SDK dependencies (never committed):
 
-- **Kafka**: SASL `OAUTHBEARER` token refresh callback (only `KAFKA_BOOTSTRAP_SERVERS` is currently wired in `application.yml`; `KAFKA_SASL_MECHANISM`, `KAFKA_OAUTH_TOKEN_ENDPOINT`, and `BROKER_PASSWORD` in `.env.example` are unreferenced placeholders to wire when enabling broker auth), or short-lived mTLS keystores rotated in-process.
-- **AWS SQS**: AWS STS / IRSA workload identity (`DefaultCredentialsProvider` refreshes before expiry).
-- **RabbitMQ / Kafka (static fallback)**: HashiCorp Vault dynamic leased credentials or Kubernetes External Secrets with in-process refresh so pods rotate without restarts or dropped in-flight messages.
+- **Kafka**: Use `CredentialTokenSupplier` for SASL `OAUTHBEARER` token refresh callbacks without stopping consumers, or `KafkaCredentialRotationCoordinator` (graceful container recycle via `ConsumerLifecycleControlPort`) for rotating SASL/SCRAM credentials without pod restarts.
+- **AWS SQS**: AWS STS / IRSA workload identity (`DefaultCredentialsProvider` refreshes before expiry) or mounted CSI files via `MountedFileCredentialAdapter`.
+- **RabbitMQ / DB / HTTP**: Inject `CredentialProviderPort` into outbound adapters and wrap auth-sensitive calls with `CredentialAuthRetryOperator` (proactive refresh + single-flight retry on auth failure) so pods rotate without restarts or dropped in-flight messages.
 
 ## Swap Dependencies & Verify
 
