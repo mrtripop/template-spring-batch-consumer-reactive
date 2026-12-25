@@ -1,0 +1,13 @@
+.git
+.github
+.githooks
+.idea
+.claude
+.env
+docs
+scripts
+target
+docker-compose.yml
+AGENTS.md
+CLAUDE.md
+README.md
