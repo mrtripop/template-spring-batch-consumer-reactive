@@ -24,7 +24,7 @@ Spring Boot 4.1.1 / Java 21 / Reactive reference implementation of the language-
 | `src/main/java/com/template/batchconsumer/config/` | Composition root (`ApplicationConfig`, `KafkaConsumerConfig`, `SampleConsumerProperties`) |
 | `src/main/resources/application.yml` | Consumer properties, retry/backoff, graceful shutdown, management port (`8081`), K8s probes, Actuator exposure |
 | `.github/workflows/ci.yml` | GitHub Actions CI (`commit-lint` on PRs, `secret-scan` via Gitleaks, `test` via `./mvnw -B test`) |
-| `Dockerfile`, `.dockerignore` | Multi-stage Eclipse Temurin 21 JDK/JRE image (`USER 10001:10001`, read-only `/app/app.jar`, ports `8080`/`8081`) |
+| `Dockerfile`, `.dockerignore` | Multi-stage Docker Hardened Images (`dhi.io/eclipse-temurin` 21 JDK/JRE, `USER 65532:65532`, read-only `/app/app.jar`, ports `8080`/`8081`, requires `docker login dhi.io`) |
 | `scripts/` | `scaffold-consumer.sh` (sample-based generator), `validate-commit-msg.sh` |
 | `.githooks/commit-msg` | Git hook delegating to `scripts/validate-commit-msg.sh` |
 | `docs/agent-guides/` | Task playbooks for adding business logic and swapping brokers |

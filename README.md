@@ -57,9 +57,10 @@ docker compose up -d
 
 ## Container Image
 
-`Dockerfile` uses a multi-stage Eclipse Temurin 21 build (`21-jdk-jammy` -> `21-jre-jammy`) that copies a read-only `/app/app.jar`, runs as non-root UID/GID `10001:10001`, sets `-XX:MaxRAMPercentage=75.0`, and exposes ports `8080` (application) and `8081` (management/Actuator).
+`Dockerfile` uses a multi-stage **Docker Hardened Images (DHI)** Java 21 build (`dhi.io/eclipse-temurin:21-jdk-debian13-dev` -> `dhi.io/eclipse-temurin:21-debian13`, overridable via `BUILDER_IMAGE` / `RUNTIME_IMAGE` build args for `@sha256:` digest pinning or `-fips` variants). The runtime image has no shell or package manager, copies a read-only `/app/app.jar` (`0444`), runs as numeric non-root UID/GID `65532:65532` (compatible with Kubernetes `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, and `capabilities.drop: ["ALL"]`), sets `-XX:MaxRAMPercentage=75.0`, and exposes ports `8080` (application) and `8081` (management/Actuator).
 
 ```bash
+docker login dhi.io
 docker build -t template-batch-consumer:local .
 ```
 
@@ -70,6 +71,8 @@ docker build -t template-batch-consumer:local .
 - `commit-lint` (pull requests only): validates every PR commit subject against Conventional Commits using `scripts/validate-commit-msg.sh`.
 - `secret-scan`: runs Gitleaks (`gitleaks/gitleaks-action@v2`) over full git history.
 - `test`: runs `./mvnw -B test` on JDK 21 (Temurin) with a 15-minute timeout, including Testcontainers Kafka integration tests.
+
+For multi-repository reuse (so adding a new security scan propagates to every derived service repo automatically), migrate these jobs into a dedicated central GitHub Actions reusable workflow repository (`on: workflow_call`) and replace `.github/workflows/ci.yml` with a thin caller.
 
 ## Operational Control & Health Probes (Port `8081`)
 
