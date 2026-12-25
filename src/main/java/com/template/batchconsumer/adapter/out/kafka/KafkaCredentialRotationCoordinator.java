@@ -5,8 +5,7 @@ import com.template.batchconsumer.application.port.out.ConsumerLifecycleControlP
 import com.template.batchconsumer.application.port.out.CredentialLease;
 import com.template.batchconsumer.application.port.out.CredentialProviderPort;
 import io.micrometer.core.instrument.MeterRegistry;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import reactor.core.Disposable;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -15,9 +14,8 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+@Slf4j
 public final class KafkaCredentialRotationCoordinator implements AutoCloseable {
-    private static final Logger log = LoggerFactory.getLogger(KafkaCredentialRotationCoordinator.class);
-
     private final CredentialProviderPort credentialProviderPort;
     private final ConsumerLifecycleControlPort lifecycleControlPort;
     private final String consumerId;
