@@ -1,6 +1,5 @@
 package com.template.batchconsumer.adapter.in.kafka;
 
-import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.template.batchconsumer.application.sample.SampleMessageProcessor;
 import com.template.batchconsumer.application.sample.SamplePayload;
 import com.template.batchconsumer.config.KafkaConsumerConfig;
@@ -24,12 +23,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.kafka.KafkaContainer;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -55,7 +51,8 @@ class SampleConsumerIntegrationTest {
     }
 
     @Container
-    static final KafkaTestContainer KAFKA = new KafkaTestContainer("apache/kafka:3.9.0");
+    static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.0")
+            .withEnv("KAFKA_LISTENERS", "PLAINTEXT://0.0.0.0:9092,BROKER://0.0.0.0:9093,CONTROLLER://localhost:9094");
 
     @DynamicPropertySource
     static void kafkaProperties(DynamicPropertyRegistry registry) {
@@ -181,45 +178,6 @@ class SampleConsumerIntegrationTest {
                 var records = dltConsumer.poll(Duration.ofSeconds(5));
                 assertThat(records.count()).isZero();
             }
-        }
-    }
-
-    private static final class KafkaTestContainer extends GenericContainer<KafkaTestContainer> {
-        private static final int KAFKA_PORT = 9092;
-        private static final int CONTROLLER_PORT = 9094;
-        private static final String CLUSTER_ID = "4L6g3nShT-eMCtK--X86sw";
-        private static final String START_SCRIPT_PATH = "/tmp/testcontainers_start.sh";
-
-        KafkaTestContainer(String dockerImageName) {
-            super(DockerImageName.parse(dockerImageName));
-            withExposedPorts(KAFKA_PORT);
-            withEnv("CLUSTER_ID", CLUSTER_ID);
-            withEnv("KAFKA_NODE_ID", "1");
-            withEnv("KAFKA_PROCESS_ROLES", "broker,controller");
-            withEnv("KAFKA_LISTENERS",
-                    "PLAINTEXT://0.0.0.0:" + KAFKA_PORT + ",CONTROLLER://0.0.0.0:" + CONTROLLER_PORT);
-            withEnv("KAFKA_LISTENER_SECURITY_PROTOCOL_MAP", "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT");
-            withEnv("KAFKA_CONTROLLER_LISTENER_NAMES", "CONTROLLER");
-            withEnv("KAFKA_INTER_BROKER_LISTENER_NAME", "PLAINTEXT");
-            withEnv("KAFKA_CONTROLLER_QUORUM_VOTERS", "1@localhost:" + CONTROLLER_PORT);
-            withEnv("KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR", "1");
-            withCommand("sh", "-c",
-                    "while [ ! -f " + START_SCRIPT_PATH + " ]; do sleep 0.1; done; " + START_SCRIPT_PATH);
-            waitingFor(Wait.forLogMessage(".*Transitioning from RECOVERY to RUNNING.*", 1));
-        }
-
-        @Override
-        protected void containerIsStarting(InspectContainerResponse containerInfo) {
-            String advertisedListeners = "PLAINTEXT://" + getHost() + ":" + getMappedPort(KAFKA_PORT)
-                    + ",CONTROLLER://localhost:" + CONTROLLER_PORT;
-            String script = "#!/bin/bash\n"
-                    + "export KAFKA_ADVERTISED_LISTENERS=" + advertisedListeners + "\n"
-                    + "/etc/kafka/docker/run\n";
-            copyFileToContainer(Transferable.of(script, 0777), START_SCRIPT_PATH);
-        }
-
-        String getBootstrapServers() {
-            return getHost() + ":" + getMappedPort(KAFKA_PORT);
         }
     }
 }
