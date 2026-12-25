@@ -20,6 +20,7 @@ import java.util.Set;
 
 @Component
 public class SampleKafkaListenerAdapter {
+    static final String CONSUMER_ID_PROPERTY = "${consumer.sample.id}";
     static final String HEADER_MESSAGE_ID = "message-id";
     static final Set<String> SENSITIVE_HEADERS = Set.of(
             "authorization", "x-api-key", "cookie", "set-cookie", "sasl.jaas.config");
@@ -32,7 +33,7 @@ public class SampleKafkaListenerAdapter {
 
     public SampleKafkaListenerAdapter(
             ConsumeMessageUseCase<SamplePayload> consumeMessageUseCase,
-            @Value("${consumer.sample.id}") String consumerId,
+            @Value(CONSUMER_ID_PROPERTY) String consumerId,
             @Value("${consumer.sample.block-timeout-ms:20000}") long blockTimeoutMs) {
         this.consumeMessageUseCase = consumeMessageUseCase;
         this.consumerId = consumerId;
@@ -40,7 +41,7 @@ public class SampleKafkaListenerAdapter {
     }
 
     @KafkaListener(
-            id = "${consumer.sample.id}",
+            id = CONSUMER_ID_PROPERTY,
             topics = "${consumer.sample.source}",
             concurrency = "${consumer.sample.concurrency}",
             containerFactory = "sampleKafkaListenerContainerFactory")
