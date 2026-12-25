@@ -12,7 +12,7 @@ Spring Boot 4.1.1 / Java 21 / Reactive **reference implementation** of the langu
 - Broker-neutral 8-field `MessageEnvelope<T>`: `messageId`, `consumerId`, `source`, `routingKey`, `headers` (immutable, redacted), `attributes` (immutable, broker diagnostics only), `receivedAt`, and `payload`.
 - Broker-neutral golden metrics (`MetricNames`), single Canonical Log Line per delivery attempt (`CanonicalLogFormatter`), and OpenTelemetry context propagation (`OtelContextPropagationTest`).
 - Retry with exponential backoff, Tolerant Reader Jackson 3 deserialization, poison-pill protection (`ErrorHandlingDeserializer`), and DLQ/DLT triage headers (`dlq.*`).
-- Runtime lifecycle control (`PAUSE`, `RESUME`, `STOP`, `START`) via `/actuator/consumers` and ascending graceful shutdown timeout ordering.
+- Runtime lifecycle control (`PAUSE`, `RESUME`, `STOP`, `START`) via `/actuator/consumers` on isolated management port `8081` (`MANAGEMENT_SERVER_PORT`), Kubernetes liveness/readiness probes, and ascending graceful shutdown timeout ordering.
 - Living sample slice + sample-based scaffolding (`scripts/scaffold-consumer.sh`) and zero-dependency Conventional Commits hook (`scripts/validate-commit-msg.sh`).
 
 ## Disposable Example Slice
@@ -55,15 +55,46 @@ docker compose up -d
 
 `SampleConsumerIntegrationTest` requires Docker and spins up `apache/kafka:3.9.0` via Testcontainers (expect ~30–90+ seconds).
 
-## Operational Control: `/actuator/consumers`
+## Container Image
 
-| Method | Path | Effect |
+`Dockerfile` uses a multi-stage **Docker Hardened Images (DHI)** Java 21 build (`dhi.io/eclipse-temurin:21-jdk-debian13-dev` -> `dhi.io/eclipse-temurin:21-debian13`, overridable via `BUILDER_IMAGE` / `RUNTIME_IMAGE` build args for `@sha256:` digest pinning or `-fips` variants). The runtime image has no shell or package manager, copies a read-only `/app/app.jar` (`0444`), runs as numeric non-root UID/GID `65532:65532` (compatible with Kubernetes `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, and `capabilities.drop: ["ALL"]`), sets `-XX:MaxRAMPercentage=75.0`, and exposes ports `8080` (application) and `8081` (management/Actuator).
+
+```bash
+docker login dhi.io
+docker build -t template-batch-consumer:local .
+```
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on pushes and pull requests to `master`, `main`, and `develop` with three jobs:
+
+- `commit-lint` (pull requests only): validates every PR commit subject against Conventional Commits using `scripts/validate-commit-msg.sh`.
+- `secret-scan`: runs Gitleaks (`gitleaks/gitleaks-action@v2`) over full git history.
+- `test`: runs `./mvnw -B test` on JDK 21 (Temurin) with a 15-minute timeout, including Testcontainers Kafka integration tests.
+
+For multi-repository reuse (so adding a new security scan propagates to every derived service repo automatically), migrate these jobs into a dedicated central GitHub Actions reusable workflow repository (`on: workflow_call`) and replace `.github/workflows/ci.yml` with a thin caller.
+
+## Operational Control & Health Probes (Port `8081`)
+
+Actuator endpoints are isolated on `management.server.port` (`8081` by default, overridable via `MANAGEMENT_SERVER_PORT`), separate from application port `8080`. Kubernetes liveness and readiness probes are enabled out of the box.
+
+| Method | Path (port `8081`) | Effect |
 |---|---|---|
+| `GET` | `/actuator/health/liveness` | Kubernetes liveness probe |
+| `GET` | `/actuator/health/readiness` | Kubernetes readiness probe |
+| `GET` | `/actuator/prometheus` | Prometheus metrics scrape endpoint |
 | `GET` | `/actuator/consumers` | List status of every registered consumer |
 | `GET` | `/actuator/consumers/{consumerId}` | Get status of one consumer (`404` if unknown) |
 | `POST` | `/actuator/consumers/{consumerId}/{action}` | Apply `PAUSE`, `RESUME`, `STOP`, or `START` (`404` if unknown) |
 
-> **Security caveat:** `/actuator/consumers` write operations are exposed with **no authentication** in this template. Before any real deployment, isolate the actuator port with `management.server.port` on an internal network and/or protect endpoints with authentication/authorization (e.g., Spring Security restricted to operators).
+```bash
+# Example operational calls against management port 8081
+curl -s http://localhost:8081/actuator/health/readiness
+curl -s http://localhost:8081/actuator/consumers
+curl -s -X POST http://localhost:8081/actuator/consumers/sample-consumer/PAUSE
+```
+
+> **Security caveat:** `management.server.port` isolates Actuator traffic to port `8081` by default, but `/actuator/consumers` write operations still ship with **no authentication**. Keep port `8081` on an internal network and/or protect endpoints with authentication/authorization (for example, Spring Security restricted to operators) before external exposure.
 
 ## Metrics
 

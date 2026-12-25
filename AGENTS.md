@@ -22,7 +22,9 @@ Spring Boot 4.1.1 / Java 21 / Reactive reference implementation of the language-
 | `src/main/java/com/template/batchconsumer/adapter/in/web/` | Actuator endpoint (`ConsumerLifecycleEndpoint` at `/actuator/consumers`) |
 | `src/main/java/com/template/batchconsumer/adapter/out/kafka/` | Outbound lifecycle adapter (`KafkaListenerLifecycleAdapter`) |
 | `src/main/java/com/template/batchconsumer/config/` | Composition root (`ApplicationConfig`, `KafkaConsumerConfig`, `SampleConsumerProperties`) |
-| `src/main/resources/application.yml` | Consumer properties, retry/backoff, graceful shutdown, Actuator exposure |
+| `src/main/resources/application.yml` | Consumer properties, retry/backoff, graceful shutdown, management port (`8081`), K8s probes, Actuator exposure |
+| `.github/workflows/ci.yml` | GitHub Actions CI (`commit-lint` on PRs, `secret-scan` via Gitleaks, `test` via `./mvnw -B test`) |
+| `Dockerfile`, `.dockerignore` | Multi-stage Docker Hardened Images (`dhi.io/eclipse-temurin` 21 JDK/JRE, `USER 65532:65532`, read-only `/app/app.jar`, ports `8080`/`8081`, requires `docker login dhi.io`) |
 | `scripts/` | `scaffold-consumer.sh` (sample-based generator), `validate-commit-msg.sh` |
 | `.githooks/commit-msg` | Git hook delegating to `scripts/validate-commit-msg.sh` |
 | `docs/agent-guides/` | Task playbooks for adding business logic and swapping brokers |
@@ -70,7 +72,7 @@ Spring Boot 4.1.1 / Java 21 / Reactive reference implementation of the language-
 6. **Single blocking bridge**: by convention `SampleKafkaListenerAdapter.onMessage` holds the sole `.block(blockTimeout)` handoff and downstream code stays non-blocking reactive (`Mono`); `BlockHoundGuardTest` verifies BlockHound detects blocking calls on non-blocking schedulers.
 7. **Secrets hygiene**: zero committed secrets, tokens, or private keys; copy `.env.example` to ignored `.env` for local overrides and source/export it into the shell (`set -a && source .env && set +a`), as Spring Boot does not auto-load `.env`. Prefer short-lived auto-refreshing credentials (`OIDC/STS`, `OAUTHBEARER`, Vault dynamic leases, short-lived mTLS) and runtime-only injection. Run secret scanning (e.g., `gitleaks`) in pre-commit/CI.
 8. **Build & dependency hygiene**: always run `./mvnw` (never bare `mvn`). Never add new dependencies without explicit human approval.
-9. **Ops endpoint security**: `/actuator/consumers` write actions ship unauthenticated; isolate `management.server.port` and/or add auth before real deployment.
+9. **Ops endpoint security**: `management.server.port` is isolated to `8081` (`MANAGEMENT_SERVER_PORT`) by default with Kubernetes liveness/readiness probes enabled; `/actuator/consumers` write actions still ship unauthenticated and require network isolation or auth before external exposure.
 
 ## Graceful Shutdown Budget Chain
 
