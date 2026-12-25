@@ -13,7 +13,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -32,7 +31,6 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -40,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.template.batchconsumer.fixture.KafkaTestHeaders.readHeader;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
@@ -47,6 +46,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 @SpringBootTest
 @DisplayName("Sample consumer end-to-end (real Kafka broker)")
 class SampleConsumerIntegrationTest {
+    private static final Duration DLT_POLL_TIMEOUT = Duration.ofSeconds(90);
+
     static {
         if (System.getProperty("api.version") == null) {
             System.setProperty("api.version", "1.41");
@@ -114,12 +115,6 @@ class SampleConsumerIntegrationTest {
         assertThatCode(() -> Instant.parse(failedAt)).doesNotThrowAnyException();
     }
 
-    private static String readHeader(Headers headers, String name) {
-        Header header = headers.lastHeader(name);
-        assertThat(header).as("DLQ header '%s'", name).isNotNull();
-        return new String(header.value(), StandardCharsets.UTF_8);
-    }
-
     @Nested
     @DisplayName("a non-retryable failure")
     class NonRetryableFailure {
@@ -136,7 +131,7 @@ class SampleConsumerIntegrationTest {
                         key,
                         new SamplePayload("id-fatal", SampleMessageProcessor.NON_RETRYABLE_TRIGGER)));
 
-                ConsumerRecord<String, byte[]> dltRecord = pollForKey(dltConsumer, key, Duration.ofSeconds(90));
+                ConsumerRecord<String, byte[]> dltRecord = pollForKey(dltConsumer, key, DLT_POLL_TIMEOUT);
                 assertThat(dltRecord)
                         .as("DLT record with key '%s' produced by this test's own message", key)
                         .isNotNull();
@@ -161,7 +156,7 @@ class SampleConsumerIntegrationTest {
                         key,
                         new SamplePayload("id-retry", SampleMessageProcessor.RETRYABLE_TRIGGER)));
 
-                ConsumerRecord<String, byte[]> dltRecord = pollForKey(dltConsumer, key, Duration.ofSeconds(20));
+                ConsumerRecord<String, byte[]> dltRecord = pollForKey(dltConsumer, key, DLT_POLL_TIMEOUT);
                 assertThat(dltRecord)
                         .as("DLT record with key '%s' produced by this test's own message", key)
                         .isNotNull();

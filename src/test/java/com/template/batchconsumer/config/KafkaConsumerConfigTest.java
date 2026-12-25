@@ -8,7 +8,6 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -28,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 
+import static com.template.batchconsumer.fixture.KafkaTestHeaders.readHeader;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -220,11 +220,5 @@ class KafkaConsumerConfigTest {
             assertThat(readHeader(captor.getValue().headers(), KafkaConsumerConfig.HEADER_DLQ_ERROR_TYPE))
                     .isEqualTo(NonRetryableProcessingException.class.getSimpleName());
         }
-    }
-
-    private static String readHeader(Headers headers, String name) {
-        Header header = headers.lastHeader(name);
-        assertThat(header).as("header %s", name).isNotNull();
-        return new String(header.value(), StandardCharsets.UTF_8);
     }
 }

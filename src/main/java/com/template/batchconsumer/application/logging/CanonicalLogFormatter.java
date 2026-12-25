@@ -42,7 +42,9 @@ public final class CanonicalLogFormatter {
         appendStringField(builder, FIELD_OUTCOME, outcome.name());
         appendNumberField(builder, FIELD_DURATION_MS, durationMs);
         if (error != null) {
-            appendStringField(builder, FIELD_ERROR_TYPE, error.getClass().getSimpleName());
+            Class<?> errorClass = error.getClass();
+            String errorType = errorClass.getSimpleName().isEmpty() ? errorClass.getName() : errorClass.getSimpleName();
+            appendStringField(builder, FIELD_ERROR_TYPE, errorType);
             String errorMessage = error.getMessage() == null ? "" : error.getMessage();
             appendStringField(builder, FIELD_ERROR_MESSAGE, errorMessage);
         }
