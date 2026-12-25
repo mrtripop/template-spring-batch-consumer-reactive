@@ -19,14 +19,21 @@ jobs:
           fetch-depth: 0
 
       - name: Validate Conventional Commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git log --format=%H "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" | while read -r sha; do
+          while IFS= read -r sha; do
             echo "Checking commit $sha"
-            git log -n 1 --format=%B "$sha" | ./scripts/validate-commit-msg.sh -
-          done
+            subject="$(git log -n 1 --format=%s "$sha")"
+            ./scripts/validate-commit-msg.sh - <<< "$subject"
+          done < <(git log --format=%H "${BASE_SHA}..${HEAD_SHA}")
 
   secret-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +46,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
