@@ -32,9 +32,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 public final class MountedFileCredentialAdapter implements CredentialProviderPort, AutoCloseable {
-    public static final String OUTCOME_SUCCESS = "SUCCESS";
-    public static final String OUTCOME_FAILURE = "FAILURE";
-    private static final String JSON_EXTENSION = ".json";
 
     private final Path baseDir;
     private final Duration pollInterval;
@@ -64,7 +61,8 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
             Clock clock) {
         this.baseDir = Objects.requireNonNull(baseDir, "baseDir must not be null");
         this.pollInterval = Objects.requireNonNull(pollInterval, "pollInterval must not be null");
-        if (jitterFraction < 0.0 || jitterFraction >= 1.0) {
+        if (jitterFraction < SecretAdapterConstants.MIN_FRACTION
+                || jitterFraction >= SecretAdapterConstants.MAX_FRACTION) {
             throw new IllegalArgumentException("jitterFraction must be in [0.0, 1.0)");
         }
         this.jitterFraction = jitterFraction;
@@ -75,7 +73,7 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
         this.meterRegistry = Objects.requireNonNull(meterRegistry, "meterRegistry must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.poller = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "credential-file-poller");
+            Thread thread = new Thread(runnable, SecretAdapterConstants.FILE_POLLER_THREAD_NAME);
             thread.setDaemon(true);
             return thread;
         });
@@ -158,14 +156,14 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
             CredentialLease loaded = readLeaseFromDisk(secretName);
             AtomicReference<CredentialLease> slot = cache.computeIfAbsent(secretName, ignored -> new AtomicReference<>());
             CredentialLease previous = slot.getAndSet(loaded);
-            recordRefreshMetric(OUTCOME_SUCCESS);
+            recordRefreshMetric(MetricNames.OUTCOME_SUCCESS);
             if (previous != null && !previous.version().equals(loaded.version())) {
                 rotationSink.tryEmitNext(new CredentialRotationEvent(
                         secretName, previous.version(), loaded.version(), loaded.loadedAt()));
             }
             return loaded;
         } catch (RuntimeException | IOException ex) {
-            recordRefreshMetric(OUTCOME_FAILURE);
+            recordRefreshMetric(MetricNames.OUTCOME_FAILURE);
             AtomicReference<CredentialLease> slot = cache.get(secretName);
             CredentialLease lastKnownGood = slot == null ? null : slot.get();
             if (lastKnownGood != null) {
@@ -180,40 +178,45 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
 
     private CredentialLease readLeaseFromDisk(String secretName) throws IOException {
         Path secretDir = baseDir.resolve(secretName);
-        Path secretJson = baseDir.resolve(secretName + JSON_EXTENSION);
         Instant now = clock.instant();
-
         if (Files.isDirectory(secretDir)) {
-            Map<String, SecretValue> values = new LinkedHashMap<>();
-            try (Stream<Path> entries = Files.list(secretDir)) {
-                for (Path entry : entries.toList()) {
-                    String fileName = entry.getFileName().toString();
-                    if (fileName.startsWith(".") || !Files.isRegularFile(entry)) {
-                        continue;
-                    }
-                    String content = Files.readString(entry, StandardCharsets.UTF_8).stripTrailing();
-                    values.put(fileName, new SecretValue(content));
-                }
-            }
-            if (values.isEmpty()) {
-                throw new IllegalStateException("Mounted secret directory is empty: " + secretName);
-            }
-            String version = CredentialCodec.computeVersion(values);
-            return new CredentialLease(secretName, values, version, now, null);
+            return readDirectoryLease(secretName, secretDir, now);
         }
-
+        Path secretJson = baseDir.resolve(secretName + SecretAdapterConstants.JSON_EXTENSION);
         if (Files.isRegularFile(secretJson)) {
-            String rawJson = Files.readString(secretJson, StandardCharsets.UTF_8);
-            CredentialCodec.ParsedPayload parsed = CredentialCodec.parseJson(rawJson);
-            if (parsed.values().isEmpty()) {
-                throw new IllegalStateException("Mounted secret JSON has no entries: " + secretName);
-            }
-            String version = CredentialCodec.computeVersion(parsed.values());
-            Instant expiresAt = parsed.ttl().map(now::plus).orElse(null);
-            return new CredentialLease(secretName, parsed.values(), version, now, expiresAt);
+            return readJsonFileLease(secretName, secretJson, now);
         }
-
         throw new IOException("Secret path not found for " + secretName);
+    }
+
+    private CredentialLease readDirectoryLease(String secretName, Path secretDir, Instant now) throws IOException {
+        Map<String, SecretValue> values = new LinkedHashMap<>();
+        try (Stream<Path> entries = Files.list(secretDir)) {
+            for (Path entry : entries.filter(MountedFileCredentialAdapter::isReadableSecretFile).toList()) {
+                String content = Files.readString(entry, StandardCharsets.UTF_8).stripTrailing();
+                values.put(entry.getFileName().toString(), new SecretValue(content));
+            }
+        }
+        if (values.isEmpty()) {
+            throw new IllegalStateException("Mounted secret directory is empty: " + secretName);
+        }
+        return new CredentialLease(secretName, values, CredentialCodec.computeVersion(values), now, null);
+    }
+
+    private CredentialLease readJsonFileLease(String secretName, Path secretJson, Instant now) throws IOException {
+        String rawJson = Files.readString(secretJson, StandardCharsets.UTF_8);
+        CredentialCodec.ParsedPayload parsed = CredentialCodec.parseJson(rawJson);
+        if (parsed.values().isEmpty()) {
+            throw new IllegalStateException("Mounted secret JSON has no entries: " + secretName);
+        }
+        String version = CredentialCodec.computeVersion(parsed.values());
+        Instant expiresAt = parsed.ttl().map(now::plus).orElse(null);
+        return new CredentialLease(secretName, parsed.values(), version, now, expiresAt);
+    }
+
+    private static boolean isReadableSecretFile(Path entry) {
+        return !entry.getFileName().toString().startsWith(SecretAdapterConstants.HIDDEN_FILE_PREFIX)
+                && Files.isRegularFile(entry);
     }
 
     private void scheduleNextPoll() {
@@ -234,11 +237,13 @@ public final class MountedFileCredentialAdapter implements CredentialProviderPor
     }
 
     static long computeJitteredDelayMs(long baseDelayMs, double jitterFraction) {
-        if (jitterFraction <= 0.0 || baseDelayMs <= 1L) {
-            return Math.max(1L, baseDelayMs);
+        if (jitterFraction <= SecretAdapterConstants.MIN_FRACTION
+                || baseDelayMs <= SecretAdapterConstants.MIN_DELAY_MS) {
+            return Math.max(SecretAdapterConstants.MIN_DELAY_MS, baseDelayMs);
         }
-        double factor = 1.0 + ThreadLocalRandom.current().nextDouble(-jitterFraction, jitterFraction);
-        return Math.max(1L, Math.round(baseDelayMs * factor));
+        double factor = SecretAdapterConstants.BASE_JITTER_MULTIPLIER
+                + ThreadLocalRandom.current().nextDouble(-jitterFraction, jitterFraction);
+        return Math.max(SecretAdapterConstants.MIN_DELAY_MS, Math.round(baseDelayMs * factor));
     }
 
     private void recordRefreshMetric(String outcome) {

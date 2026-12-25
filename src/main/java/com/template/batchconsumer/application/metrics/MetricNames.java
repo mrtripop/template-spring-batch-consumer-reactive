@@ -14,6 +14,9 @@ public final class MetricNames {
     public static final String TAG_BROKER = "broker";
     public static final String TAG_OUTCOME = "outcome";
 
+    public static final String OUTCOME_SUCCESS = "SUCCESS";
+    public static final String OUTCOME_FAILURE = "FAILURE";
+
     public static final Set<String> ALLOWED_TAGS = Set.of(TAG_CONSUMER, TAG_BROKER, TAG_OUTCOME);
 
     private MetricNames() {

@@ -23,9 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class LocalHttpCredentialAdapter implements CredentialProviderPort, AutoCloseable {
-    public static final String OUTCOME_SUCCESS = "SUCCESS";
-    public static final String OUTCOME_FAILURE = "FAILURE";
-    private static final String NAME_PLACEHOLDER = "{name}";
 
     private final WebClient webClient;
     private final String pathTemplate;
@@ -65,10 +62,12 @@ public final class LocalHttpCredentialAdapter implements CredentialProviderPort,
         }
         this.pathTemplate = pathTemplate;
         this.defaultTtl = Objects.requireNonNull(defaultTtl, "defaultTtl must not be null");
-        if (refreshAtTtlFraction <= 0.0 || refreshAtTtlFraction > 1.0) {
+        if (refreshAtTtlFraction <= SecretAdapterConstants.MIN_FRACTION
+                || refreshAtTtlFraction > SecretAdapterConstants.MAX_FRACTION) {
             throw new IllegalArgumentException("refreshAtTtlFraction must be in (0.0, 1.0]");
         }
-        if (jitterFraction < 0.0 || jitterFraction >= 1.0) {
+        if (jitterFraction < SecretAdapterConstants.MIN_FRACTION
+                || jitterFraction >= SecretAdapterConstants.MAX_FRACTION) {
             throw new IllegalArgumentException("jitterFraction must be in [0.0, 1.0)");
         }
         this.refreshAtTtlFraction = refreshAtTtlFraction;
@@ -133,7 +132,7 @@ public final class LocalHttpCredentialAdapter implements CredentialProviderPort,
             if (recordCooldown) {
                 lastRefreshAttempt.put(name, clock.instant());
             }
-            String resolvedPath = pathTemplate.replace(NAME_PLACEHOLDER, name);
+            String resolvedPath = pathTemplate.replace(SecretAdapterConstants.NAME_PLACEHOLDER, name);
             return webClient.get()
                     .uri(resolvedPath)
                     .retrieve()
@@ -159,7 +158,7 @@ public final class LocalHttpCredentialAdapter implements CredentialProviderPort,
 
         AtomicReference<CredentialLease> slot = cache.computeIfAbsent(secretName, ignored -> new AtomicReference<>());
         CredentialLease previous = slot.getAndSet(loaded);
-        recordRefreshMetric(OUTCOME_SUCCESS);
+        recordRefreshMetric(MetricNames.OUTCOME_SUCCESS);
         if (previous != null && !previous.version().equals(loaded.version())) {
             rotationSink.tryEmitNext(new CredentialRotationEvent(
                     secretName, previous.version(), loaded.version(), loaded.loadedAt()));
@@ -169,7 +168,7 @@ public final class LocalHttpCredentialAdapter implements CredentialProviderPort,
     }
 
     private Mono<CredentialLease> handleRefreshFailure(String secretName, Throwable error) {
-        recordRefreshMetric(OUTCOME_FAILURE);
+        recordRefreshMetric(MetricNames.OUTCOME_FAILURE);
         AtomicReference<CredentialLease> slot = cache.get(secretName);
         CredentialLease lastKnownGood = slot == null ? null : slot.get();
         if (lastKnownGood != null) {
@@ -195,12 +194,14 @@ public final class LocalHttpCredentialAdapter implements CredentialProviderPort,
 
     static long computePreRefreshDelayMs(long ttlMs, double refreshAtTtlFraction, double jitterFraction) {
         double baseDelay = ttlMs * refreshAtTtlFraction;
-        if (jitterFraction <= 0.0 || baseDelay <= 1.0) {
-            return Math.max(1L, Math.round(baseDelay));
+        if (jitterFraction <= SecretAdapterConstants.MIN_FRACTION
+                || baseDelay <= SecretAdapterConstants.MIN_DELAY_MS) {
+            return Math.max(SecretAdapterConstants.MIN_DELAY_MS, Math.round(baseDelay));
         }
         // Jitter spreads proactive sidecar renewals across pod fleets without needing a circuit breaker.
-        double factor = 1.0 + ThreadLocalRandom.current().nextDouble(-jitterFraction, jitterFraction);
-        return Math.max(1L, Math.round(baseDelay * factor));
+        double factor = SecretAdapterConstants.BASE_JITTER_MULTIPLIER
+                + ThreadLocalRandom.current().nextDouble(-jitterFraction, jitterFraction);
+        return Math.max(SecretAdapterConstants.MIN_DELAY_MS, Math.round(baseDelay * factor));
     }
 
     private void recordRefreshMetric(String outcome) {

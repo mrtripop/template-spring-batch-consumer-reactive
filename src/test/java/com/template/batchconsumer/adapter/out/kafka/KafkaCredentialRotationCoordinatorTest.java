@@ -126,7 +126,7 @@ class KafkaCredentialRotationCoordinatorTest {
                         MetricNames.CREDENTIALS_ROTATED,
                         MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
                         MetricNames.TAG_BROKER, SampleFixture.BROKER,
-                        MetricNames.TAG_OUTCOME, KafkaCredentialRotationCoordinator.OUTCOME_FAILURE).count();
+                        MetricNames.TAG_OUTCOME, MetricNames.OUTCOME_FAILURE).count();
                 assertThat(failureCount).isEqualTo(1.0);
             }
         }

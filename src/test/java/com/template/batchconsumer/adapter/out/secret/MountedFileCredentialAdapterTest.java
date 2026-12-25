@@ -134,7 +134,7 @@ class MountedFileCredentialAdapterTest {
                     MetricNames.CREDENTIALS_REFRESHED,
                     MetricNames.TAG_CONSUMER, SampleFixture.CONSUMER_ID,
                     MetricNames.TAG_BROKER, SampleFixture.BROKER,
-                    MetricNames.TAG_OUTCOME, MountedFileCredentialAdapter.OUTCOME_FAILURE).count();
+                    MetricNames.TAG_OUTCOME, MetricNames.OUTCOME_FAILURE).count();
             assertThat(failures).isEqualTo(1.0);
         }
     }

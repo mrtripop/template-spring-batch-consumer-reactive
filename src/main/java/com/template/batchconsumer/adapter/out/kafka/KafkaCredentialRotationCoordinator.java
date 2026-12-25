@@ -16,9 +16,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public final class KafkaCredentialRotationCoordinator implements AutoCloseable {
-    public static final String OUTCOME_SUCCESS = "SUCCESS";
-    public static final String OUTCOME_FAILURE = "FAILURE";
-
     private static final Logger log = LoggerFactory.getLogger(KafkaCredentialRotationCoordinator.class);
 
     private final CredentialProviderPort credentialProviderPort;
@@ -65,9 +62,9 @@ public final class KafkaCredentialRotationCoordinator implements AutoCloseable {
         return credentialProviderPort.current(brokerSecretName)
                 .flatMap(lease -> Mono.fromRunnable(() -> applyGracefulRecycle(lease))
                         .subscribeOn(Schedulers.boundedElastic()))
-                .doOnSuccess(ignored -> recordRotationMetric(OUTCOME_SUCCESS))
+                .doOnSuccess(ignored -> recordRotationMetric(MetricNames.OUTCOME_SUCCESS))
                 .onErrorResume(error -> {
-                    recordRotationMetric(OUTCOME_FAILURE);
+                    recordRotationMetric(MetricNames.OUTCOME_FAILURE);
                     log.warn("Graceful Kafka credential recycle failed for consumerId={}: {}",
                             consumerId, error.getClass().getSimpleName());
                     return Mono.empty();
